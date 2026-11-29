@@ -2,6 +2,8 @@
 
 发布由 GitHub Actions 的 `Release` 工作流驱动：手动触发或每天 UTC 00:00 定时构建，六平台并行构建并发布 GitHub Release。Release 发布成功后，GitHub 通过 API 触发 CNB 立即下载并同步对应版本。
 
+Docker 镜像由 GitHub 与 CNB 各自的 `Docker` 工作流独立构建和推送，不复用 Release 附件，也不需要 GitHub 通知 CNB 执行。
+
 ## 1. 触发参数
 
 `.github/workflows/release.yml` 有两种触发方式：
@@ -27,16 +29,30 @@
 - `api_trigger_release`：GitHub Release 发布成功后触发，API 只显式传入 `version`，立即同步对应版本。
 - `web_trigger_release`：页面按钮只填写版本号（最终 tag 或 `nightly`）。
 
-CNB 只下载并镜像 GitHub 产物，不重新构建。
+CNB Release 只下载并镜像 GitHub 产物，不重新构建桌面端程序；Docker 镜像则由 CNB 独立构建。
 
-上面这段版本号规则在**发布与同步工作流的文件头都写了一份**（改规则时两处一起改）：
+上面这段版本号规则在**发布、同步与 Docker 工作流的文件头都写了一份**（改规则时一起改）：
 
 | 文件                            | 角色                                             |
 |---------------------------------|--------------------------------------------------|
 | `.github/workflows/release.yml` | 构建并发布 GitHub Release                        |
 | `.cnb/workflows/release.yml`    | API 立即同步或页面手动同步 GitHub Release 到 CNB |
+| `.github/workflows/docker.yml`  | 构建并推送 GitHub Docker 镜像到 GHCR             |
+| `.cnb/workflows/docker.yml`     | 构建并推送 CNB Docker 镜像到 CNB 制品库          |
 
 `version-gate` job（独立门禁，`needs` 前置）输出：`tag`（归一化 tag，如 `v1.2.3-rc.1` / `v1.2.4-nightly.20260101`）、`version`（去掉 `v`）、`prerelease`。`prepare` job（`needs: version-gate`）据此输出 `tag` / `version` / `pre_release`，另算 `app_version`（纯数字，供 NSIS / plist / nfpm）、`release_title`、`build_time`（`scripts/get-build-time.sh`）与 `git_commit` / `git_commit_full`。
+
+### 1.1 Docker 镜像
+
+| 平台   | 工作流                         | 触发方式                                      | 镜像地址                         |
+|--------|--------------------------------|-----------------------------------------------|----------------------------------|
+| GitHub | `.github/workflows/docker.yml` | 手动填版本号；每天 UTC 00:00 定时构建 nightly | `ghcr.io/dtapps/certflow`        |
+| CNB    | `.cnb/workflows/docker.yml`    | 页面按钮；每天北京时间 08:00 定时构建 nightly | `docker.cnb.cool/dtapp/certflow` |
+
+- 两边都使用 `build/docker/Dockerfile.server`，通过 buildx 一次构建 `linux/amd64` 与 `linux/arm64` 多架构镜像。
+- 正式版推送 `:vX.Y.Z` 和 `:latest`；rc / beta / alpha / nightly 只推送版本标签，不覆盖 `:latest`。
+- Docker 工作流同样先解析并校验版本号与 Tag；CNB 使用独立的 `certflow-docker-gate`，不会与 Release 门禁互相阻塞。
+- CNB 的 Docker 构建不经过 GitHub 通知或 GitHub Release 附件，`SYNC_CNB_TOKEN` 仅用于原有 Release 同步。
 
 ## 2. 六平台矩阵
 

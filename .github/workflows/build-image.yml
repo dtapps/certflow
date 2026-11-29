@@ -1,0 +1,203 @@
+# Docker 镜像发布工作流
+# 两种触发：手动填版本号；每天 UTC 00:00 定时构建 nightly 预发布。
+# amd64/arm64 分别在原生 Runner 上构建，再合并成多架构镜像并推送至 GHCR。
+#
+# 镜像地址与仓库同名：ghcr.io/dtapps/certflow
+# 正式版推 :vX.Y.Z 与 :latest；预发布只推版本标签，不覆盖 :latest。
+name: Build Image
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号。预发布看后缀：1.2.3-rc.1 / 1.2.3-beta.1 / 1.2.3-alpha.1 / 1.2.3-nightly.20260101；填 nightly 自动生成带日期的 nightly
+          版本'
+        required: true
+        type: string
+        default: 'nightly'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  version-gate:
+    runs-on: ubuntu-26.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
+      - name: 解析版本号
+        id: version
+        uses: dtapps/release-version-action@main
+        env:
+          TZ: UTC
+        with:
+          mode: parse
+          version: ${{ github.event_name == 'schedule' && 'nightly' || inputs.version }}
+          fetch_tags: false
+          nightly_fallback: zero
+
+      - name: 校验版本号与 Tag
+        uses: dtapps/release-version-action@main
+        with:
+          mode: validate
+          version: ${{ steps.version.outputs.tag }}
+          fetch_tags: true
+          allow_existing_nightly: true
+
+  build-amd64:
+    needs: version-gate
+    runs-on: ubuntu-26.04
+    container:
+      image: ghcr.io/dtapps/golang/wails3:latest
+      env:
+        GIT_SHIM_SAFE_DIRECTORY: 'true'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: 构建前端
+        run: make deps-node build-frontend
+
+      - name: 生成镜像标签
+        id: meta
+        shell: bash
+        env:
+          TAG: ${{ needs.version-gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-amd64" >> "$GITHUB_OUTPUT"
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送 amd64 镜像
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: build/docker/Dockerfile.server
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha,scope=docker-amd64
+          cache-to: type=gha,mode=max,scope=docker-amd64
+
+  build-arm64:
+    needs: version-gate
+    runs-on: ubuntu-26.04-arm
+    container:
+      image: ghcr.io/dtapps/golang/wails3:latest
+      env:
+        GIT_SHIM_SAFE_DIRECTORY: 'true'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: 构建前端
+        run: make deps-node build-frontend
+
+      - name: 生成镜像标签
+        id: meta
+        shell: bash
+        env:
+          TAG: ${{ needs.version-gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-arm64" >> "$GITHUB_OUTPUT"
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送 arm64 镜像
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: build/docker/Dockerfile.server
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha,scope=docker-arm64
+          cache-to: type=gha,mode=max,scope=docker-arm64
+
+  merge:
+    needs: [version-gate, build-amd64, build-arm64]
+    runs-on: ubuntu-26.04
+    container:
+      image: ghcr.io/dtapps/golang/wails3:latest
+      env:
+        GIT_SHIM_SAFE_DIRECTORY: 'true'
+    steps:
+      - name: 登录 GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 合并并校验多架构镜像
+        shell: bash
+        env:
+          TAG: ${{ needs.version-gate.outputs.tag }}
+          PRERELEASE: ${{ needs.version-gate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          FULL="${IMAGE}:${TAG}"
+          AMD64="${IMAGE}:${TAG}-amd64"
+          ARM64="${IMAGE}:${TAG}-arm64"
+
+          set -- --tag "${FULL}"
+          if [ "${PRERELEASE}" = "false" ]; then
+            set -- "$@" --tag "${IMAGE}:latest"
+          else
+            echo "预发布版本，不推送 :latest 标签"
+          fi
+
+          docker buildx imagetools create \
+            "$@" \
+            "${AMD64}" \
+            "${ARM64}"
+
+          docker buildx imagetools inspect --raw "${FULL}" | jq -e '
+            [.manifests[]?.platform | select(.os == "linux") | "\(.os)/\(.architecture)"] as $platforms
+            | ($platforms | index("linux/amd64")) != null
+              and ($platforms | index("linux/arm64")) != null
+          '

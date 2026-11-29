@@ -1,0 +1,9 @@
+.git
+.github
+.cnb
+.gitlab
+frontend/node_modules
+bin
+dist
+*.log
+.DS_Store
