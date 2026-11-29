@@ -66,6 +66,9 @@ func TestDefaultSettings(t *testing.T) {
 	if s.Log.Level == "" {
 		t.Error("expected non-empty Log.Level")
 	}
+	if s.UpdateSource != "github" {
+		t.Errorf("UpdateSource = %q, want github", s.UpdateSource)
+	}
 }
 
 func TestGetSaveRoundtrip(t *testing.T) {
@@ -77,6 +80,7 @@ func TestGetSaveRoundtrip(t *testing.T) {
 	s := svc.Get()
 	s.Language = "en-US"
 	s.Theme = "light"
+	s.UpdateSource = "cnb"
 
 	if err := svc.Save(s); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -88,6 +92,9 @@ func TestGetSaveRoundtrip(t *testing.T) {
 	}
 	if got.Theme != "light" {
 		t.Errorf("Theme = %q, want %q", got.Theme, "light")
+	}
+	if got.UpdateSource != "cnb" {
+		t.Errorf("UpdateSource = %q, want cnb", got.UpdateSource)
 	}
 }
 

@@ -13,6 +13,16 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as settings$0 from "./internal/settings/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as updater$0 from "../../../github.com/wailsapp/wails/v3/pkg/updater/models.js";
+
+/**
+ * CheckForUpdates 使用当前设置中的更新源检查版本，返回可更新版本号。
+ */
+export function CheckForUpdates(): $CancellablePromise<string> {
+    return $Call.ByID(3843044444);
+}
 
 /**
  * GetSettings 获取当前设置
@@ -22,8 +32,19 @@ export function GetSettings(): $CancellablePromise<settings$0.Settings> {
 }
 
 /**
+ * IsCNBTokenConfigured 返回当前构建是否注入了 CNB Token，不向前端暴露 Token 内容。
+ */
+export function IsCNBTokenConfigured(): $CancellablePromise<boolean> {
+    return $Call.ByID(1880115963);
+}
+
+/**
  * SaveSettings 保存设置
  */
 export function SaveSettings(input: settings$0.Settings): $CancellablePromise<void> {
     return $Call.ByID(524082881, input);
+}
+
+export function SetUpdater(u: updater$0.Updater | null): $CancellablePromise<void> {
+    return $Call.ByID(4284733076, u);
 }

@@ -141,6 +141,11 @@ export interface Settings {
     "update_check_interval": number;
 
     /**
+     * 更新源：github/cnb
+     */
+    "update_source": string;
+
+    /**
      * 更新安装完成后是否自动重启应用
      */
     "auto_restart": boolean;

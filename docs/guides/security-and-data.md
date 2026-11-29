@@ -69,8 +69,9 @@ DNS 选择还会影响 DNS-01 的传播检查：所有已启用的 DNS 服务器
 ## 5. 更新校验
 
 - 启动后 1–3 分钟随机延迟检查一次（`dev` 版本跳过），也可以在菜单 / 设置里手动检查。
-- 更新源按界面语言分流（`mirror_updater.go`）：中文走 CNB，英文走 GitHub；两边独立，不互相回退。
-- 校验依赖 Release 资产里的 `SHA256SUMS`：校验和来自同一发布渠道；中文源从 CNB 拉，英文源从 GitHub 拉。CNB 的 nightly 资产自带 `hash_value`，不用侧车文件。
+- 更新源在「设置 → 关于」中选择，默认 GitHub，与界面语言无关；CNB Token 由构建期注入，未注入时页面禁止选择 CNB。
+- 版本检测、校验和下载始终使用检测时选定的同一源，不跨源回退。
+- 校验依赖 Release 资产里的 `SHA256SUMS`；CNB 资产自带 `hash_value` 时直接使用，否则从同一 CNB Release 拉取 `SHA256SUMS`。
 - 自更新只认文件名以 `updater-` 开头的压缩包（`.zip` / `.tar.gz` / `.tgz`），安装包不参与自更新。
 - 预发布版额外生成 `BUILD_TIME` / `GIT_COMMIT`，用于比对是否同一份构建。
 - **没有签名验签**：只校验 SHA-256，不验证发布者身份。信任链是「HTTPS + 发布渠道」，不是密码学签名。

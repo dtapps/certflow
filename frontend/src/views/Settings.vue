@@ -20,7 +20,6 @@ import * as NotificationService from '@bindings/cnb.cool/dtapp/certflow/notifica
 import * as SchedulerService from '@bindings/cnb.cool/dtapp/certflow/schedulerservicewrapper'
 import * as MonitorService from '@bindings/cnb.cool/dtapp/certflow/monitorservicewrapper'
 import * as LoggingService from '@bindings/cnb.cool/dtapp/certflow/loggingservicewrapper'
-import * as BrowserService from '@bindings/cnb.cool/dtapp/certflow/browserservicewrapper'
 import * as FileService from '@bindings/cnb.cool/dtapp/certflow/fileservicewrapper'
 import * as WindowService from '@bindings/cnb.cool/dtapp/certflow/windowservicewrapper'
 import * as AutostartService from '@bindings/cnb.cool/dtapp/certflow/autostartservicewrapper'
@@ -56,6 +55,7 @@ const defaultSettings: SafeSettings = {
   theme: 'auto',
   prerelease: false,
   update_check_interval: 0,
+  update_source: 'github',
   auto_restart: false,
   dns_configs: [],
   proxy: { enabled: false, protocol: 'http', host: '', port: 8080 },
@@ -69,6 +69,8 @@ const autostartEnabled = ref(false)
 const notificationEnabled = ref(false)
 
 const loading = ref(false)
+const checkingUpdate = ref(false)
+const cnbTokenConfigured = ref(false)
 const appVersion = ref('')
 
 // 日志查看器状态
@@ -133,12 +135,11 @@ const debounce = <T extends (...args: any[]) => any>(fn: T, ms: number) => {
 // 自动保存（防抖 500ms）
 const autoSave = debounce(async () => {
   try {
-    // 后端 i18n 与 cnb/GitHub 源判断需要「已解析」的语言（不含 auto），
+    // 后端 i18n 与界面语言需要「已解析」语言（不含 auto），
     // 保存时把语言字段替换为解析结果，而 settings 中仍保留用户原始选择。
     await SettingsService.SaveSettings({
       ...settings.value,
-      // 后端 i18n 与 cnb/GitHub 源判断需要「已解析」语言（不含 auto），
-      // 更新源判断/日志/通知语言均以此为准；主题也以 store 真相源写入。
+      // 后端 i18n 使用已解析语言；更新源独立保存，不受语言影响。
       language: i18nStore.getResolvedLocale(),
       theme: themeStore.theme,
     } as Settings)
@@ -193,11 +194,14 @@ watch(currentTheme, (val) => {
 watch(currentLocale, (val) => {
   settings.value.language = val
 })
-
 const loadSettings = async () => {
   loading.value = true
   try {
-    const loaded = await SettingsService.GetSettings()
+    const [loaded, tokenConfigured] = await Promise.all([
+      SettingsService.GetSettings(),
+      SettingsService.IsCNBTokenConfigured(),
+    ])
+    cnbTokenConfigured.value = tokenConfigured
     // 确保数组不为 null（Wails 生成的类型中标注为 | null）
     const safe: SafeSettings = {
       ...loaded,
@@ -207,6 +211,7 @@ const loadSettings = async () => {
       })),
       proxy: loaded.proxy || { enabled: false, protocol: 'http', host: '', port: 8080 },
       log: loaded.log || { level: 'INFO', max_mb: 10, max_backups: 5 },
+      update_source: loaded.update_source === 'cnb' && cnbTokenConfigured.value ? 'cnb' : 'github',
     }
     settings.value = safe
     console.debug(
@@ -393,12 +398,23 @@ const handleImportData = async () => {
 }
 
 const handleCheckUpdate = async () => {
-  // 用「已解析」语言（不含 auto）判断走 cnb 还是 GitHub 发布页
-  const lang = i18nStore.getResolvedLocale()
-  if (lang === 'zh-CN') {
-    await BrowserService.OpenURL('https://cnb.cool/dtapp/certflow/-/releases')
-  } else {
-    await BrowserService.OpenURL('https://github.com/dtapps/certflow/releases')
+  checkingUpdate.value = true
+  try {
+    await SettingsService.SaveSettings({
+      ...settings.value,
+      language: i18nStore.getResolvedLocale(),
+      theme: themeStore.theme,
+    } as Settings)
+    originalSettings.value = JSON.stringify(settings.value)
+    const version = await SettingsService.CheckForUpdates()
+    showMessage(
+      version ? t('settings.about.updateAvailable', { version }) : t('settings.about.upToDate'),
+      version ? 'info' : 'success',
+    )
+  } catch (e) {
+    showMessage(String(e), 'error')
+  } finally {
+    checkingUpdate.value = false
   }
 }
 
@@ -516,6 +532,15 @@ const languageOptions = [
   { label: t('lang.zh'), value: LOCALE_ZH_CN },
   { label: t('lang.en'), value: LOCALE_EN_US },
 ]
+
+const updateSourceOptions = computed(() => [
+  { label: 'GitHub', value: 'github' },
+  {
+    label: 'CNB',
+    value: 'cnb',
+    disabled: !cnbTokenConfigured.value,
+  },
+])
 
 const themeOptions = [
   { label: t('theme.auto'), value: 'auto' },
@@ -928,6 +953,17 @@ onMounted(async () => {
               appVersion || 'unknown'
             }}</span>
           </div>
+          <div class="flex items-center justify-between gap-4 py-2">
+            <div>
+              <span class="opacity-50">{{ t('settings.about.updateSource') }}</span>
+              <p class="text-xs opacity-40 mt-0.5">{{ t('settings.about.updateSource.desc') }}</p>
+            </div>
+            <n-select
+              v-model:value="settings.update_source"
+              :options="updateSourceOptions"
+              class="w-40 shrink-0"
+            />
+          </div>
           <div class="flex items-center justify-between py-2">
             <div>
               <span class="opacity-50">{{ t('settings.about.prerelease') }}</span>
@@ -960,7 +996,7 @@ onMounted(async () => {
             <n-switch v-model:value="settings.auto_restart" />
           </div>
           <div class="pt-2 border-t border-neutral-200 dark:border-neutral-700">
-            <n-button secondary block @click="handleCheckUpdate">
+            <n-button secondary block :loading="checkingUpdate" @click="handleCheckUpdate">
               {{ t('settings.about.checkUpdate') }}
             </n-button>
           </div>

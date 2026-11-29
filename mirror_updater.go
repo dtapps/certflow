@@ -15,14 +15,13 @@ import (
 
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/logging"
+	"cnb.cool/dtapp/certflow/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
+	"golang.org/x/mod/semver"
 )
 
-// 更新源策略（检测/下载/校验按语言选源，CNB 与 GitHub 为两个平行源）：
-//   - 英文用户：版本检测、下载、校验均走官方 GitHub（github provider 原始行为）。
-//   - 中文用户：版本检测、下载、校验均走 CNB（需 cnbToken 鉴权）。
-// CNB 与 GitHub 各自独立，不存在镜像/回退关系，各语言固定走对应源。
+// 更新源由设置项 update_source 决定，版本检测、校验和下载均固定使用同一源。
 
 const (
 	// cnbDownloadTpl：CNB 的 release 资源下载地址模板（仓库 dtapp/certflow）。
@@ -30,28 +29,31 @@ const (
 	cnbDownloadTpl = "https://cnb.cool/dtapp/certflow/-/releases/download/{tag}/{file}"
 
 	// cnbAPIBase：CNB OpenAPI 基地址（鉴权后按 tag 拉 release 元数据）。
-	// 匿名访问返回 401，必须带 cnbToken（Authorization: Bearer）。仓库固定 dtapp/certflow。
+	// 匿名访问返回 401，必须带 CNB Token（Authorization: Bearer）。仓库固定 dtapp/certflow。
 	cnbAPIBase = "https://api.cnb.cool"
 
-	// dlStatsGitHubProxy：英文（GitHub）下载中转前缀（自建 dl-stats 服务）。
+	// dlStatsGitHubProxy：GitHub 下载中转前缀（自建 dl-stats 服务）。
 	// 规则：原始下载链接原样拼接其后（中间一个斜杠），GET 会被计数并跳转源站；
 	// HEAD 与直接访问源站不计数。中转失败即回退到未拼接前缀的原始源站地址。
 	dlStatsGitHubProxy = "https://dl-stats.dtapp.top/"
 
-	// dlStatsCNBProxy：中文（CNB）下载中转前缀，规则同 dlStatsGitHubProxy。
+	// dlStatsCNBProxy：CNB 下载中转前缀，规则同 dlStatsGitHubProxy。
 	dlStatsCNBProxy = "https://dl-stats.dtapp.net/"
+
+	updateSourceMetadataKey = "certflow.update.source"
 
 	// nightlyTagMarker 是 nightly 预发布 tag 的固定片段，如 v1.2.4-nightly.20260101。
 	// nightly 每天一个新 tag，没有固定名字，更新器按这个片段从 Release 列表里挑最新的。
 	nightlyTagMarker = "-nightly."
 )
 
-// mirrorProvider 包装 github.Provider，仅重写下载地址。
+// mirrorProvider 包装 github.Provider，并按设置选择 GitHub 或 CNB。
 type mirrorProvider struct {
 	*github.Provider
-	// checkProvider 用于版本检测：中文走 CNB，SHA256SUMS 也由 Check 从 CNB 拉取。
-	checkProvider *github.Provider
-	client        *http.Client
+	checkClient *http.Client
+	client      *http.Client
+	settingsFn  func() settings.Settings
+	cnbToken    string
 
 	// prerelease 控制是否提供 nightly 预发布更新（对应设置项 Prerelease）。
 	prerelease bool
@@ -62,10 +64,6 @@ type mirrorProvider struct {
 	repo        string
 	baseURL     string
 	githubToken string
-	// cnbToken 为 CNB 只读 Token（构建期 ldflags 注入，与 githubToken 同源），
-	// 预留给「检测层走 CNB 鉴权 API」使用——CNB 匿名 API 返回 401，
-	// 需带 Token 才能列出 nightly Release，使中文用户断 GitHub 也能检测更新。
-	cnbToken string
 	// assetMatcher 复用 github provider 的平台匹配逻辑。
 	assetMatcher github.AssetMatcher
 	// installedBuildTime 为本机已安装二进制的构建时间（ldflags 注入）。
@@ -80,25 +78,14 @@ type mirrorProvider struct {
 	installedGitCommit string
 }
 
-// newMirrorProvider 基于 github.Config 创建按语言选源的 Provider。
+// newMirrorProvider 基于 github.Config 创建按设置选源的 Provider。
 // checkClient 用于版本检测（带总超时，避免检测请求挂死）；
 // downloadClient 用于下载升级包（不设总超时，避免大文件被中途掐断）。
-// 两者都来自 network 包，复用全局 transport（UA 注入、代理、自定义 DNS）。
-// installedBuildTime 为本机已安装二进制的构建时间（ldflags 注入），nightly 时间对比用它对比
-// 远端 SHA256SUMS 的 build_time，为空时 nightly 检测直接跳过（无法比对，避免循环更新）。
-// cnbToken 为 CNB 只读 Token（ldflags 注入），预留给检测层走 CNB 鉴权 API（CNB 匿名 API 返回 401）。
-// installedGitCommit 为本机已安装二进制的 Git 提交（ldflags 注入），nightly 优先用它对比
-// 远端 SHA256SUMS 的 git_commit，相等即同一份代码直接跳过（避免每日重打同 commit 频繁提示）。
-func newMirrorProvider(cfg github.Config, checkClient, downloadClient *http.Client, installedBuildTime string, installedGitCommit string, cnbToken string) (*mirrorProvider, error) {
+// settingsFn 在每次操作时读取最新更新源，无需重启即可生效。
+// cnbToken 由构建期 -ldflags 注入，不从运行时设置读取。
+func newMirrorProvider(cfg github.Config, checkClient, downloadClient *http.Client, installedBuildTime string, installedGitCommit string, cnbToken string, settingsFn func() settings.Settings) (*mirrorProvider, error) {
 	cfg.HTTPClient = checkClient
 	gh, err := github.New(cfg)
-	if err != nil {
-		return nil, err
-	}
-	// 版本检测用的 Provider 关闭原生 GitHub 校验文件抓取（中文的 SHA256SUMS 由 Check 从 CNB 拉取）。
-	noChecksumCfg := cfg
-	noChecksumCfg.ChecksumAsset = ""
-	ghNoChecksum, err := github.New(noChecksumCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -112,13 +99,14 @@ func newMirrorProvider(cfg github.Config, checkClient, downloadClient *http.Clie
 	}
 	return &mirrorProvider{
 		Provider:           gh,
-		checkProvider:      ghNoChecksum,
+		checkClient:        checkClient,
 		client:             downloadClient,
+		settingsFn:         settingsFn,
+		cnbToken:           strings.TrimSpace(cnbToken),
 		prerelease:         cfg.Prerelease,
 		repo:               cfg.Repository,
 		baseURL:            base,
 		githubToken:        cfg.Token,
-		cnbToken:           cnbToken,
 		assetMatcher:       matcher,
 		installedBuildTime: installedBuildTime,
 		installedGitCommit: installedGitCommit,
@@ -128,61 +116,63 @@ func newMirrorProvider(cfg github.Config, checkClient, downloadClient *http.Clie
 // Name 实现 updater.Provider。
 func (m *mirrorProvider) Name() string { return "github-mirror" }
 
-// Check 版本检测按语言选择源，与下载/校验策略一致：
-//   - 英文用户：直接使用官方 GitHub（含 SHA256SUMS 校验，原始行为）。
-//   - 中文用户：用 checkProvider 检测版本（不抓校验），再从 CNB 拉 SHA256SUMS 并填充 Verification。
-//
-// nightly 预发布检测见 checkNightly（同样按语言选源）。
+func (m *mirrorProvider) updateConfig() string {
+	cfg := settings.DefaultSettings()
+	if m.settingsFn != nil {
+		cfg = m.settingsFn()
+	}
+	if cfg.UpdateSource != "cnb" {
+		return "github"
+	}
+	return "cnb"
+}
+
+func setReleaseSource(rel *updater.Release, source string) {
+	if rel == nil {
+		return
+	}
+	if rel.Metadata == nil {
+		rel.Metadata = make(map[string]any)
+	}
+	rel.Metadata[updateSourceMetadataKey] = source
+}
+
+// Check 使用设置选定的单一源检测版本，不跨源回退。
 func (m *mirrorProvider) Check(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
+	source := m.updateConfig()
+	token := m.cnbToken
+	if source == "cnb" && token == "" {
+		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_token_required"))
+	}
+
+	var rel *updater.Release
+	var err error
 	if m.prerelease {
-		// 优先提供 nightly 预发布；失败或无 nightly 时回退稳定版逻辑。
-		if rel, err := m.checkNightly(ctx, req); err != nil {
+		rel, err = m.checkNightly(ctx, req, source, token)
+		if err != nil {
 			logging.Warn("%s", i18n.T("log.updater_nightly_failed", "Error", err))
-		} else if rel != nil {
-			return rel, nil
 		}
-		// 回退：继续走下方稳定版检测逻辑。
 	}
-
-	if i18n.GetLocale() == string(i18n.EN_US) {
-		// 英文：官方 GitHub 原始行为，含 SHA256SUMS 校验。
-		return m.Provider.Check(ctx, req)
+	if rel == nil {
+		if source == "cnb" {
+			rel, err = m.checkStableCNB(ctx, req, token)
+		} else {
+			rel, err = m.Provider.Check(ctx, req)
+		}
 	}
-
-	rel, err := m.checkProvider.Check(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	// 中文：从 CNB 拉 SHA256SUMS。
-	if digest, _, _, ok := m.fetchChecksumViaMirror(ctx, rel, "SHA256SUMS"); ok {
-		rel.Verification = &updater.Verification{
-			DigestAlgo: "sha256",
-			Digest:     digest,
-		}
-	} else {
-		logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
-	}
+	setReleaseSource(rel, source)
 	return rel, nil
 }
 
-// checkNightly 检测 nightly 预发布更新。检测源按界面语言**单一固定**，不混用、
-// 不跨源回退（避免「用了 CNB 又用 GitHub」）：
-//   - 英文用户：仅官方 GitHub；
-//   - 中文用户：仅 CNB（需 cnbToken，匿名 401 / 网络不可达即视为「无更新」）。
-//
-// 仅在 Prerelease=true 时由 Check 调用。
-//   - 返回 (rel, nil)：成功找到可用 nightly；
-//   - 返回 (nil, nil)：无可用 nightly（该源未发布 / 草稿 / 比本机更旧 / 源不可用），
-//     调用方据此回退稳定版；
-//   - 返回 (nil, err)：响应解码等致命错误（非源不可用、非网络错误）。
-func (m *mirrorProvider) checkNightly(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
-	enUS := i18n.GetLocale() == string(i18n.EN_US)
-
-	// 按语言选单一检测源，不做跨源回退。
-	if enUS {
-		return m.checkNightlyGitHub(ctx, req)
+// checkNightly 仅在设置选定的源中检测 nightly。
+func (m *mirrorProvider) checkNightly(ctx context.Context, req updater.CheckRequest, source, token string) (*updater.Release, error) {
+	if source == "cnb" {
+		return m.checkNightlyCNB(ctx, req, token)
 	}
-	return m.checkNightlyCNB(ctx, req)
+	return m.checkNightlyGitHub(ctx, req)
 }
 
 // checkNightlyGitHub 列出最近的 GitHub Release，挑出最新的 nightly 预发布。
@@ -202,7 +192,7 @@ func (m *mirrorProvider) checkNightlyGitHub(ctx context.Context, req updater.Che
 		httpReq.Header.Set("Authorization", "Bearer "+m.githubToken)
 	}
 
-	resp, err := m.client.Do(httpReq)
+	resp, err := m.checkClient.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +218,7 @@ func (m *mirrorProvider) checkNightlyGitHub(ctx context.Context, req updater.Che
 	if !ok {
 		return nil, nil
 	}
-	return m.buildNightlyRelease(ctx, req, rel.TagName, rel.Name, rel.Body, rel.HTMLURL, rel.Draft, rel.PublishedAt, asReleaseAssetsLocal(rel.Assets), nil)
+	return m.buildNightlyRelease(ctx, req, rel.TagName, rel.Name, rel.Body, rel.HTMLURL, rel.Draft, rel.PublishedAt, asReleaseAssetsLocal(rel.Assets), nil, "github")
 }
 
 // pickNewestNightlyGitHub 返回列表中最新的非草稿 nightly。
@@ -245,42 +235,52 @@ func pickNewestNightlyGitHub(rels []ghRelease) (ghRelease, bool) {
 	return ghRelease{}, false
 }
 
-// checkNightlyCNB 通过 CNB 鉴权 API 列出 Release，挑出最新的 nightly 预发布
-// （CNB 匿名 API 返回 401，必须带 cnbToken）。CNB release 结构与 GitHub 基本一致，
-// 但 asset.id 为字符串且资产自带 hash_value（sha256），可直接用于校验，无需 SHA256SUMS 侧车。
-func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req updater.CheckRequest) (*updater.Release, error) {
-	if m.cnbToken == "" {
-		// 未配置 cnbToken：中文用户检测层仅用 CNB，无 token 即视为「无更新」。
-		logging.Debug("%s", i18n.T("log.updater_nightly_cnb_no_token"))
+// checkNightlyCNB 通过 CNB 鉴权 API 列出 Release，挑出最新的 nightly 预发布。
+func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req updater.CheckRequest, token string) (*updater.Release, error) {
+	rels, err := m.fetchCNBReleases(ctx, token)
+	if errors.Is(err, errCNBUnauthorized) {
+		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unauthorized"))
 		return nil, nil
 	}
-	u := cnbAPIBase + "/dtapp/certflow/-/releases?page=1&page_size=30"
+	if err != nil {
+		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unreachable", "Error", err))
+		return nil, nil
+	}
+	rel, ok := pickNewestNightlyCNB(rels)
+	if !ok {
+		return nil, nil
+	}
 
+	hashes := make([]string, len(rel.Assets))
+	for i, a := range rel.Assets {
+		hashes[i] = a.HashValue
+	}
+	htmlURL := "https://cnb.cool/dtapp/certflow/-/releases/tag/" + rel.TagName
+	return m.buildNightlyRelease(ctx, req, rel.TagName, rel.Name, rel.Body, htmlURL, rel.Draft, rel.PublishedAt, asReleaseAssetsCNB(rel.Assets), hashes, "cnb")
+}
+
+var errCNBUnauthorized = errors.New("cnb unauthorized")
+
+func (m *mirrorProvider) fetchCNBReleases(ctx context.Context, token string) ([]cnbRelease, error) {
+	u := cnbAPIBase + "/dtapp/certflow/-/releases?page=1&page_size=30"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
 	httpReq.Header.Set("Accept", "application/vnd.cnb.api+json")
-	httpReq.Header.Set("Authorization", "Bearer "+m.cnbToken)
+	httpReq.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := m.client.Do(httpReq)
+	resp, err := m.checkClient.Do(httpReq)
 	if err != nil {
-		// CNB 网络不可达：视为「无更新」，仅告警便于排查。
-		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unreachable", "Error", err))
-		return nil, nil
+		return nil, err
 	}
 	defer resp.Body.Close()
-
 	switch resp.StatusCode {
 	case http.StatusOK:
-		// 继续解析
 	case http.StatusNotFound:
-		// CNB 上尚无 nightly，视为无 nightly 更新。
 		return nil, nil
 	case http.StatusUnauthorized:
-		// token 无效或无权限：告警后视为「无更新」。
-		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unauthorized"))
-		return nil, nil
+		return nil, errCNBUnauthorized
 	default:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return nil, fmt.Errorf("%s", i18n.T("log.updater_cnb_api_error", "Status", resp.StatusCode, "Body", string(body)))
@@ -290,23 +290,96 @@ func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req updater.CheckR
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("log.updater_cnb_decode_error"), err)
 	}
-	rels, err := decodeCNBReleaseList(raw)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("log.updater_cnb_decode_error"), err)
+	return decodeCNBReleaseList(raw)
+}
+
+func (m *mirrorProvider) checkStableCNB(ctx context.Context, req updater.CheckRequest, token string) (*updater.Release, error) {
+	rels, err := m.fetchCNBReleases(ctx, token)
+	if errors.Is(err, errCNBUnauthorized) {
+		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_unauthorized"))
 	}
-	rel, ok := pickNewestNightlyCNB(rels)
+	if err != nil {
+		return nil, err
+	}
+	rel, ok := pickNewestCNBRelease(rels, req.CurrentVersion, m.prerelease)
 	if !ok {
 		return nil, nil
 	}
 
-	tag := rel.TagName
-	// CNB 资产自带 hash_value（sha256），按索引对应传给 buildNightlyRelease。
-	hashes := make([]string, len(rel.Assets))
-	for i, a := range rel.Assets {
-		hashes[i] = a.HashValue
+	assets := asReleaseAssetsCNB(rel.Assets)
+	idx := m.assetMatcher(req, assets)
+	if idx < 0 || idx >= len(assets) {
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_nightly_no_asset", "Tag", rel.TagName, "Platform", req.Platform, "Arch", req.Arch))
 	}
-	htmlURL := "https://cnb.cool/dtapp/certflow/-/releases/tag/" + tag
-	return m.buildNightlyRelease(ctx, req, tag, rel.Name, rel.Body, htmlURL, rel.Draft, rel.PublishedAt, asReleaseAssetsCNB(rel.Assets), hashes)
+	picked := assets[idx]
+	htmlURL := rel.HTMLURL
+	if htmlURL == "" {
+		htmlURL = "https://cnb.cool/dtapp/certflow/-/releases/tag/" + rel.TagName
+	}
+	out := &updater.Release{
+		Version:     strings.TrimPrefix(strings.TrimPrefix(rel.TagName, "v"), "V"),
+		Channel:     releaseChannel(rel.Prerelease),
+		Name:        rel.Name,
+		Notes:       rel.Body,
+		PublishedAt: rel.PublishedAt,
+		Artifact: updater.Artifact{
+			Filename: picked.Name,
+			Filetype: ftypeOfLocal(picked.Name),
+			Size:     picked.Size,
+			Platform: req.Platform,
+			Arch:     req.Arch,
+		},
+		Metadata: map[string]any{
+			updateSourceMetadataKey:    "cnb",
+			"github.asset.contentType": picked.ContentType,
+			"github.release.tag":       rel.TagName,
+			"github.release.htmlURL":   htmlURL,
+			"github.asset.url":         picked.URL,
+		},
+	}
+	if idx < len(rel.Assets) {
+		if digest, err := hex.DecodeString(rel.Assets[idx].HashValue); err == nil {
+			out.Verification = &updater.Verification{DigestAlgo: "sha256", Digest: digest}
+		}
+	}
+	if out.Verification == nil {
+		if digest, _, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "cnb"); ok {
+			out.Verification = &updater.Verification{DigestAlgo: "sha256", Digest: digest}
+		} else {
+			logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
+		}
+	}
+	return out, nil
+}
+
+func canonicalSemver(version string) string {
+	return "v" + strings.TrimPrefix(strings.TrimPrefix(version, "v"), "V")
+}
+
+func releaseChannel(prerelease bool) string {
+	if prerelease {
+		return "prerelease"
+	}
+	return "stable"
+}
+
+func pickNewestCNBRelease(rels []cnbRelease, currentVersion string, includePrerelease bool) (cnbRelease, bool) {
+	var best cnbRelease
+	found := false
+	for _, rel := range rels {
+		tag := canonicalSemver(rel.TagName)
+		if rel.Draft || (!includePrerelease && rel.Prerelease) || isNightlyTag(rel.TagName) || !semver.IsValid(tag) {
+			continue
+		}
+		if semver.Compare(tag, canonicalSemver(currentVersion)) <= 0 {
+			continue
+		}
+		if !found || semver.Compare(tag, canonicalSemver(best.TagName)) > 0 {
+			best = rel
+			found = true
+		}
+	}
+	return best, found
 }
 
 // pickNewestNightlyCNB 返回列表中发布时间最新的非草稿 nightly。
@@ -360,7 +433,7 @@ func isNightlyTag(tag string) bool {
 // 当前平台的资产。assetHashes 与 assets 平行（按索引对应），为各资产自带的
 // sha256 摘要（CNB 提供；GitHub 路径传 nil），非空时优先用于校验，避免依赖
 // SHA256SUMS 侧车文件。
-func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req updater.CheckRequest, tag, name, body, htmlURL string, draft bool, publishedAt time.Time, assets []github.ReleaseAsset, assetHashes []string) (*updater.Release, error) {
+func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req updater.CheckRequest, tag, name, body, htmlURL string, draft bool, publishedAt time.Time, assets []github.ReleaseAsset, assetHashes []string, source string) (*updater.Release, error) {
 	if draft {
 		return nil, nil
 	}
@@ -387,6 +460,7 @@ func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req updater.Ch
 			Arch:     req.Arch,
 		},
 		Metadata: map[string]any{
+			updateSourceMetadataKey:    source,
 			"github.asset.contentType": picked.ContentType,
 			"github.release.tag":       tag,
 			"github.release.htmlURL":   htmlURL,
@@ -407,7 +481,7 @@ func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req updater.Ch
 	// 从 SHA256SUMS 注释行读取 build_time 与 git_commit：发布时写入的、带校验保障的基准，
 	// 作为 nightly 对比的权威依据（与 releases API 的 published_at 无关）。
 	// 旧版 SHA256SUMS 无这些行 → 对应零值 → commit 跳过比对、build_time 兜底。
-	_, bt, remoteCommit, ok := m.fetchChecksumViaMirror(ctx, out, "SHA256SUMS")
+	_, bt, remoteCommit, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", source)
 	if !ok && out.Verification == nil {
 		logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
 	}
@@ -537,9 +611,8 @@ func ftypeOfLocal(name string) string {
 	return ""
 }
 
-// Download 实现 updater.Provider：中文走 CNB，英文走 GitHub。
-// 两者下载前均先尝试自建 dl-stats 下载中转（GET 会被计数并跳转源站），
-// 中转失败立即去掉前缀、用未拼接的原始源站地址重试——保证中转挂了也不影响更新。
+// Download 实现 updater.Provider：使用检测时记录的更新源，避免设置变化后下载错源。
+// 下载前均先尝试对应的 dl-stats 下载中转，失败后回退同源原始地址。
 func (m *mirrorProvider) Download(ctx context.Context, rel *updater.Release, dst io.Writer, onProgress func(written, total int64)) error {
 	if rel == nil || rel.Metadata == nil {
 		return fmt.Errorf("%s", i18n.T("log.updater_release_missing_metadata"))
@@ -547,6 +620,10 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *updater.Release, dst
 
 	tag, _ := rel.Metadata["github.release.tag"].(string)
 	file := rel.Artifact.Filename
+	source, _ := rel.Metadata[updateSourceMetadataKey].(string)
+	if source != "cnb" {
+		source = "github"
+	}
 
 	// 候选下载地址：先试 dl-stats 中转（计数），失败回退未拼接前缀的原始源站。
 	type candidate struct {
@@ -555,8 +632,8 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *updater.Release, dst
 	}
 	var candidates []candidate
 
-	if i18n.GetLocale() == string(i18n.EN_US) {
-		// 英文用户：原始 GitHub 资产地址。
+	if source == "github" {
+		// GitHub 原始资产地址。
 		ghURL, _ := rel.Metadata["github.asset.url"].(string)
 		if ghURL == "" && tag != "" && m.repo != "" {
 			ghURL = fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", m.repo, tag, file)
@@ -568,7 +645,7 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *updater.Release, dst
 			)
 		}
 	} else {
-		// 中文用户：原始 CNB 资产地址。
+		// CNB 原始资产地址。
 		if u := m.buildURL(cnbDownloadTpl, tag, file); u != "" {
 			candidates = append(candidates,
 				candidate{"dl-stats(cnb)", dlStatsCNBProxy + u},
@@ -686,18 +763,14 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// fetchChecksumViaMirror 按语言单一源拉取校验侧车文件（如 SHA256SUMS）：
-//   - 中文：仅 CNB；
-//   - 非中文：仅官方 GitHub（资产 URL 目录替换 / 标准仓库地址）。
-//
+// fetchChecksum 从检测时选定的单一源拉取校验侧车文件（如 SHA256SUMS）。
 // 解析出目标资产（rel.Artifact.Filename）的 sha256 摘要，并同时读取 SHA256SUMS 注释行中
 // 发布的 build_time 与 git_commit（均由 CI 写入，作为 nightly 对比的权威基准）。
 // 返回 (摘要, build_time, git_commit, 是否成功)；build_time / git_commit 解析失败时为
 // 零值（time.Time{} / 空串），调用方忽略。
-func (m *mirrorProvider) fetchChecksumViaMirror(ctx context.Context, rel *updater.Release, sidecar string) ([]byte, time.Time, string, bool) {
+func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *updater.Release, sidecar, source string) ([]byte, time.Time, string, bool) {
 	// 兜底：rel 缺失不应 panic（否则会拖垮主进程）。
-	// 注意：不能因 rel.Metadata == nil 直接失败——github Provider 返回的 Release 不一定填 Metadata
-	// （nightly 路径的 out 是手工构造的，所以正常；稳定版 checkProvider.Check 的 rel.Metadata 可能为 nil）。
+	// 注意：不能因 rel.Metadata == nil 直接失败——部分 Provider 返回的 Release 不填 Metadata。
 	// 这里统一用 Metadata["github.release.tag"]，取不到时再回退 rel.Version（稳定版 tag 即发布版本号）。
 	if rel == nil {
 		logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
@@ -710,8 +783,8 @@ func (m *mirrorProvider) fetchChecksumViaMirror(ctx context.Context, rel *update
 	target := rel.Artifact.Filename
 
 	var urls []string
-	if i18n.GetLocale() == string(i18n.EN_US) {
-		// 非中文：仅官方 GitHub（资产 URL 目录替换 / 标准仓库地址）。
+	if source == "github" {
+		// GitHub：资产 URL 目录替换 / 标准仓库地址。
 		if ghURL, _ := rel.Metadata["github.asset.url"].(string); ghURL != "" {
 			if idx := strings.LastIndex(ghURL, "/"); idx >= 0 {
 				urls = append(urls, ghURL[:idx+1]+sidecar)
@@ -721,7 +794,7 @@ func (m *mirrorProvider) fetchChecksumViaMirror(ctx context.Context, rel *update
 			urls = append(urls, fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", m.repo, tag, sidecar))
 		}
 	} else {
-		// 中文：仅 CNB。
+		// CNB：仅 CNB 原始地址。
 		if tag != "" {
 			if u := m.buildURL(cnbDownloadTpl, tag, sidecar); u != "" {
 				urls = append(urls, u)

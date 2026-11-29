@@ -131,6 +131,7 @@ make package VERSION=1.2.3
 - [ ] 升级文件（`updater-*`）确实生成，`SHA256SUMS` 覆盖到它。
 - [ ] 预发布时确认 `BUILD_TIME` / `GIT_COMMIT` 存在。
 - [ ] CNB 的 `CERTFLOW_GITHUB_TOKEN` 已配置（用于读取 GitHub Release 与下载附件）。
+- [ ] 构建作业的 `CNB_TOKEN` 已配置（用于应用内选择 CNB 更新源，构建期注入）。
 - [ ] GitHub 仓库的 `SYNC_CNB_TOKEN` 已配置（权限 `repo-cnb-trigger:rw`，用于发布后触发 CNB）。
 
 ## 9. 常见问题
@@ -138,7 +139,7 @@ make package VERSION=1.2.3
 | 现象                 | 原因 / 处置                                                                                                           |
 |----------------------|-----------------------------------------------------------------------------------------------------------------------|
 | Release 建了但没附件 | artifact 下载失败或重命名步骤没产出，看 `build` job 的 `ls -lh`                                                       |
-| 更新提示「无更新」   | 中文走 CNB；确认 CNB 已有同名 Release 与 `updater-*` 资产                                                             |
+| 更新提示「无更新」   | 确认「设置 → 关于」选中的源已有更新的 Release 与 `updater-*` 资产；CNB 构建还需注入有效 Token                         |
 | mac 包打不开         | 未签名 / 未公证；检查三个 Apple Secret 是否齐全                                                                       |
 | Windows 安装包被拦   | 未签名；SmartScreen 属预期                                                                                            |
 | CNB 同步没更新       | 确认 `SYNC_CNB_TOKEN` 可触发、GitHub 已有对应 Release 与附件、CNB `CERTFLOW_GITHUB_TOKEN` 可读取，并查看 API 触发记录 |

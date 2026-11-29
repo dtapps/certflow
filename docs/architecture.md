@@ -14,12 +14,15 @@ CertFlow 是**单进程桌面应用**，没有独立后端服务：
 
 构建期用 `-ldflags -X` 注入四个变量（`main.go`）：
 
-| 变量                       | 用途                                                  |
-|----------------------------|-------------------------------------------------------|
-| `currentVersion`           | 版本号；值为 `dev` 时走开发数据目录并跳过启动检查更新 |
-| `buildTime`                | 构建时间（UTC RFC3339），用于更新比对与「关于」       |
-| `gitCommit`                | 短提交 ID，用于 nightly 比对与「关于」                |
-| `githubToken` / `cnbToken` | 更新源鉴权（CI 注入，本地为空）                       |
+| 变量             | 用途                                                  |
+|------------------|-------------------------------------------------------|
+| `currentVersion` | 版本号；值为 `dev` 时走开发数据目录并跳过启动检查更新 |
+| `buildTime`      | 构建时间（UTC RFC3339），用于更新比对与「关于」       |
+| `gitCommit`      | 短提交 ID，用于 nightly 比对与「关于」                |
+| `githubToken`    | GitHub 更新鉴权（CI 注入，本地为空）                  |
+| `cnbToken`       | CNB 更新鉴权（CI 注入，本地为空）                     |
+
+更新源由 `settings.json` 的 `update_source` 提供，默认 GitHub，与语言无关。CNB Token 只在构建期注入；页面通过 `IsCNBTokenConfigured()` 获取布尔状态，未注入时禁止选择 CNB。
 
 ## 2. 分层
 
@@ -61,7 +64,7 @@ internal/ent, database/sql            SQLite：certflow.db / httplog.db
 9. **包装层**：20 个根目录 Service 文件 + `data.NewService(dataDir)`。
 10. **创建应用**：`application.New`，注册 21 个 Service、`Assets`（嵌入前端）、单实例、Mac 行为。
 11. **注入 app 引用**：逐个 `SetApp`；同时给 monitor 注入 `monitorEventEmitter`（把后台检查结果转成前端事件）。
-12. **更新器**：`network.BuildHTTPClient(settings)` 复用全局代理 / 自定义 DNS / User-Agent；`newMirrorProvider(...)` 按语言选 GitHub 或 CNB；`app.Updater.Init` 挂内置窗口。
+12. **更新器**：`network.BuildHTTPClient(settings)` 复用全局代理 / 自定义 DNS / User-Agent；`newMirrorProvider(...)` 按设置选择 GitHub 或 CNB；`app.Updater.Init` 挂内置窗口。
 13. **主窗口**：1280×800、无边框、透明背景、`URL: "/"`；`WebViewDidFinishNavigation` 后 `Show` + `Focus`。
 14. **窗口与托盘引用**：`windowSvc.setMainWindow`、`systraySvc.setMainWindow`、`systemSvc.setMainWindow`。
 15. **应用菜单**：App 子菜单（设置 / 检查更新 / 申请证书 / 扫描 / 退出）、`application.EditMenu`（macOS 快捷键依赖它）、帮助 → 关于。

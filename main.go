@@ -236,6 +236,7 @@ func main() {
 	// 数据管理服务（使用原生文件对话框，app 在下方 SetApp 注入；
 	// 因 Wails 绑定解析器要求 Service 在 Options 之前声明，而 app 在 Options 之后才可用）
 	dataSvc := data.NewService(dataDir)
+	settingsSvc := NewSettingsServiceWrapper(settingsService)
 
 	// 主窗口引用（提前声明，供单实例回调闭包引用）
 	var mainWindow *application.WebviewWindow
@@ -272,7 +273,7 @@ func main() {
 			application.NewService(deployCredSvc),
 			application.NewService(schedulerSvc),
 			application.NewService(notifSvc),
-			application.NewService(NewSettingsServiceWrapper(settingsService)),
+			application.NewService(settingsSvc),
 			application.NewService(NewLoggingServiceWrapper()),
 			application.NewService(NewAuthServiceWrapper(authService)),
 			application.NewService(monitorSvc),
@@ -373,7 +374,7 @@ func main() {
 			logging.Debug(i18n.T("log.updater_matcher_none"))
 			return -1
 		},
-	}, updaterCheckClient, updaterDownloadClient, buildTime, gitCommit, cnbToken)
+	}, updaterCheckClient, updaterDownloadClient, buildTime, gitCommit, cnbToken, settingsService.Get)
 	if err != nil {
 		logging.Error(i18n.T("log.updater_init_failed"), err)
 	} else {
@@ -429,6 +430,8 @@ func main() {
 			})
 		}
 	}
+
+	settingsSvc.SetUpdater(app.Updater)
 
 	// 创建主窗口
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{

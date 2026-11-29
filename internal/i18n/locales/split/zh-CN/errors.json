@@ -223,6 +223,8 @@
   "error.update_cert_record_failed": "更新证书记录失败: {{.Error}}",
   "error.update_challenge_info_failed": "更新挑战信息失败: {{.Error}}",
   "error.update_monitored_domain_failed": "操作失败: {{.Error}}",
+  "error.updater_cnb_token_required": "当前构建未注入 CNB Token，无法使用 CNB 更新源",
+  "error.updater_cnb_unauthorized": "CNB Token 无效或没有 Releases 读取权限",
   "error.wait_dns_challenge_timeout": "等待 DNS 挑战信息超时",
   "error.write_auth_file_failed": "写入认证文件失败: {{.Error}}",
   "error.write_cert_failed": "写入证书失败: {{.Error}}",

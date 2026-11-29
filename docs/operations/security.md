@@ -64,7 +64,9 @@ CertFlow 是单用户本地桌面应用：
 - 云厂商部署 SDK **不使用**这个客户端（各 SDK 自带 endpoint/transport），所以代理设置对部署不生效。
 - 更新校验：只校验 Release 资产里的 `SHA256SUMS`，**不验证签名**。信任链是「HTTPS + 发布渠道」；渠道被攻破即可同时替换包和校验和。
 - 更新资产只接受 `updater-` 前缀的 `.zip` / `.tar.gz` / `.tgz`，安装包不参与自更新。
-- 中文用户走 CNB、英文用户走 GitHub，两源独立；CNB 匿名 API 返回 401，未注入 Token 时表现为「无更新」。
+- 更新源由 `settings.json` 的 `update_source` 显式配置，默认 GitHub，与语言无关；CNB Token 只在构建期注入，页面仅获取是否存在的布尔值，不保存或读取 Token 内容。
+- 构建未注入 CNB Token 时禁止选择 CNB；Token 无效或权限不足时返回鉴权错误，不回退 GitHub。
+- 检测、校验和下载使用同一源；校验和不签名，信任链仍是 HTTPS 与发布渠道。
 - 代理是可选中间人：启用后，代理方能看到请求元数据；若安装了 mitm 证书，也能看到明文内容。代理密码以明文存在 `settings.json`。
 
 ## 6. 攻击面清单

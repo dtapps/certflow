@@ -257,6 +257,8 @@
   "error.update_cert_record_failed": "Failed to update certificate record: {{.Error}}",
   "error.update_challenge_info_failed": "Failed to update challenge info: {{.Error}}",
   "error.update_monitored_domain_failed": "Operation failed: {{.Error}}",
+  "error.updater_cnb_token_required": "This build does not include a CNB token, so the CNB update source is unavailable",
+  "error.updater_cnb_unauthorized": "The CNB token is invalid or does not have Releases read permission",
   "error.wait_dns_challenge_timeout": "Timed out waiting for DNS challenge info",
   "error.write_auth_file_failed": "Failed to write auth file: {{.Error}}",
   "error.write_cert_failed": "Failed to write certificate: {{.Error}}",
