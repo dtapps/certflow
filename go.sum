@@ -104,8 +104,8 @@ github.com/alibabacloud-go/darabonba-openapi/v2 v2.0.10/go.mod h1:26a14FGhZVELuz
 github.com/alibabacloud-go/darabonba-openapi/v2 v2.1.14/go.mod h1:lxFGfobinVsQ49ntjpgWghXmIF0/Sm4+wvBJ1h5RtaE=
 github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.2/go.mod h1:CsqHkHPpAKL64jl/fChR249EL0abYEIDWmlwFYgo7/E=
 github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.4/go.mod h1:eHjVxrT9g8uVYN/nyAwOFQEfkVA154ChiqRc2XnNKYU=
-github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.5 h1:70BQByV2x6uv0udfr5BdH8BWWyjVSofdQ640WtcLw+I=
-github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.5/go.mod h1:1IrhlWjta612kLz1xsFpt5EqRzJXxbvgcoFxJnIsUP0=
+github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.6 h1:/hJetGkg8tW2snTRWzP02UfcLEe7rm8w0A+hkoMnbBQ=
+github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.6/go.mod h1:O+qGSBYUcOgmitM3VduREGtzlPjHIFH9W0a7WdKmrp4=
 github.com/alibabacloud-go/darabonba-signature-util v0.0.7/go.mod h1:oUzCYV2fcCH797xKdL6BDH8ADIHlzrtKVjeRtunBNTQ=
 github.com/alibabacloud-go/darabonba-string v1.0.2/go.mod h1:93cTfV3vuPhhEwGGpKKqhVW4jLe7tDpo3LUM0i0g6mA=
 github.com/alibabacloud-go/dcdn-20180115/v4 v4.1.0 h1:3Q7qvpL2+k+7Twda0VE0MC0vfoRAxCtOl36S7vDLmjY=
