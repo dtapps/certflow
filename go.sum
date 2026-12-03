@@ -720,8 +720,8 @@ github.com/tv42/httpunix v0.0.0-20150427012821-b75d8614f926/go.mod h1:9ESjWnEqri
 github.com/ucloud/ucloud-sdk-go v0.22.152 h1:ceDkEjOosCihEDXp+VEBsktTCRGsDYpo5QjGUlDGVgo=
 github.com/ucloud/ucloud-sdk-go v0.22.152/go.mod h1:dyLmFHmUfgb4RZKYQP9IArlvQ2pxzFthfhwxRzOEPIw=
 github.com/urfave/cli/v2 v2.3.0/go.mod h1:LJmUH05zAU44vOAcrfzZQKsZbVcdbOG8rtL3/XcUArI=
-github.com/volcengine/volc-sdk-golang v1.0.260 h1:oXUEsTuZZ11bjecmfr6H6O/Ek5PbhMlrKs2nm810BmY=
-github.com/volcengine/volc-sdk-golang v1.0.260/go.mod h1:zHJlaqiMbIB+0mcrsZPTwOb3FB7S/0MCfqlnO8R7hlM=
+github.com/volcengine/volc-sdk-golang v1.0.261 h1:fiWV8hx1hDqJJjNk2JRhw8Qca4xfqusyrQtgGK3zxJ0=
+github.com/volcengine/volc-sdk-golang v1.0.261/go.mod h1:zHJlaqiMbIB+0mcrsZPTwOb3FB7S/0MCfqlnO8R7hlM=
 github.com/vultr/govultr/v3 v3.34.0 h1:EdJ/c6xm9G4jzrB3sxe9WFJFhABLAkk2dPdsWE6Tmqs=
 github.com/vultr/govultr/v3 v3.34.0/go.mod h1:2zyUw9yADQaGwKnwDesmIOlBNLrm7edsCfWHFJpWKf8=
 github.com/wailsapp/wails/v3 v3.1.0 h1:ld0AXSicXiTTsIvmTq3qNn9FzCP8vIHRSJdkRLgaAo8=
