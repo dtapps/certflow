@@ -18,7 +18,7 @@ require (
 	github.com/go-acme/lego/v5 v5.8.2
 	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/go-webauthn/webauthn v0.18.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/huaweicloud/huaweicloud-sdk-go-v3 v0.1.225
 	github.com/mattn/go-sqlite3 v1.14.53
