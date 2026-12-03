@@ -82,7 +82,7 @@ jobs:
           TAG: ${{ needs.version-gate.outputs.tag }}
         run: |
           set -euo pipefail
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-amd64" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-linux-amd64" >> "$GITHUB_OUTPUT"
 
       - name: 设置 Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -130,7 +130,7 @@ jobs:
           TAG: ${{ needs.version-gate.outputs.tag }}
         run: |
           set -euo pipefail
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-arm64" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}-linux-arm64" >> "$GITHUB_OUTPUT"
 
       - name: 设置 Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -180,8 +180,8 @@ jobs:
 
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           FULL="${IMAGE}:${TAG}"
-          AMD64="${IMAGE}:${TAG}-amd64"
-          ARM64="${IMAGE}:${TAG}-arm64"
+          AMD64="${IMAGE}:${TAG}-linux-amd64"
+          ARM64="${IMAGE}:${TAG}-linux-arm64"
 
           set -- --tag "${FULL}"
           if [ "${PRERELEASE}" = "false" ]; then

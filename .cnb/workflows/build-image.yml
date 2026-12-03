@@ -91,7 +91,7 @@
         : "${CNB_DOCKER_REGISTRY:?缺少 CNB Docker 制品库地址}"
         : "${CNB_REPO_SLUG_LOWERCASE:?缺少小写仓库路径}"
 
-        docker_image="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${INTERIOR_VERSION}-amd64"
+        docker_image="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${INTERIOR_VERSION}-linux-amd64"
         docker buildx build \
           --file build/docker/Dockerfile.server \
           --platform linux/amd64 \
@@ -147,7 +147,7 @@
         : "${CNB_DOCKER_REGISTRY:?缺少 CNB Docker 制品库地址}"
         : "${CNB_REPO_SLUG_LOWERCASE:?缺少小写仓库路径}"
 
-        docker_image="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${INTERIOR_VERSION}-arm64"
+        docker_image="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${INTERIOR_VERSION}-linux-arm64"
         docker buildx build \
           --file build/docker/Dockerfile.server \
           --platform linux/arm64 \
@@ -210,8 +210,8 @@
 
         image_name="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
         docker_image_full="${image_name}:${INTERIOR_VERSION}"
-        docker_image_amd64="${image_name}:${INTERIOR_VERSION}-amd64"
-        docker_image_arm64="${image_name}:${INTERIOR_VERSION}-arm64"
+        docker_image_amd64="${image_name}:${INTERIOR_VERSION}-linux-amd64"
+        docker_image_arm64="${image_name}:${INTERIOR_VERSION}-linux-arm64"
 
         set -- --tag "${docker_image_full}"
         if [ "${INTERIOR_PRERELEASE}" = "false" ]; then
