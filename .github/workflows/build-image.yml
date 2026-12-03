@@ -43,7 +43,7 @@ jobs:
 
       - name: 解析版本号
         id: version
-        uses: dtapps/release-version-action@v1.0.2
+        uses: dtapps/release-version-action@v1.0.7
         with:
           mode: parse
           version: ${{ github.event_name == 'schedule' && 'nightly' || inputs.version }}
@@ -52,7 +52,7 @@ jobs:
           nightly_fallback: zero
 
       - name: 校验版本号与 Tag
-        uses: dtapps/release-version-action@v1.0.2
+        uses: dtapps/release-version-action@v1.0.7
         with:
           mode: validate
           version: ${{ steps.version.outputs.tag }}
