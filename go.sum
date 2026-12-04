@@ -290,10 +290,12 @@ github.com/go-acme/alidns-20150109/v5 v5.6.1 h1:+n2xWb4N+/5HQPyCiuYoV3R4buQdHzIE
 github.com/go-acme/alidns-20150109/v5 v5.6.1/go.mod h1:zEqeSo/nXn2UX58HLUK/YrsfKLsqArp1awwPBVJqtNM=
 github.com/go-acme/esa-20240910/v3 v3.14.2 h1:RjpwnL9iJ9oWVt7/hhZKbe4EzX+zEqF1glJyyAVdXRk=
 github.com/go-acme/esa-20240910/v3 v3.14.2/go.mod h1:3b6KMEfsWvOuLP3aXiY4Gufc9xx6V/vuV+cProQAoxQ=
+github.com/go-acme/huaweicloudv3dns v0.1.225 h1:gQyu91dPjvr4ne157r/wjkCPUqv3lGzF+T4S8odEU5I=
+github.com/go-acme/huaweicloudv3dns v0.1.225/go.mod h1:M/27Xnum1m5TS2Xoyxi6DwmgjTa/begpso41orUqcDI=
 github.com/go-acme/jdcloud-sdk-go v1.64.0 h1:AW9j5khk8tRYbpBJPxKmqdwIqgLs2Fz3HUK3hn2YXjs=
 github.com/go-acme/jdcloud-sdk-go v1.64.0/go.mod h1:qc/m8HNX1Zgd7GAv2DSEinup8fwy3Ted3/VVx7LB5bU=
-github.com/go-acme/lego/v5 v5.8.2 h1:pRf0+Tr5dBlYxvolqbNQaz0cT6aNJIWA3Bd+0Hmgvfk=
-github.com/go-acme/lego/v5 v5.8.2/go.mod h1:QuzS7eDQ0Kl7DzoQ+2h6qsn81oCF4Hb3TsNjvYC+bTI=
+github.com/go-acme/lego/v5 v5.9.0 h1:lcUQQWIDf5FB5oEJ8bVkJX1hL3QNyrwQh7houyMNyBY=
+github.com/go-acme/lego/v5 v5.9.0/go.mod h1:Nz/bDbY88oklGQItSMqQjtd0pRwTPZozGE6WRLDPYAo=
 github.com/go-acme/tencentclouddnspod v1.3.131 h1:0Bd/OKGdf29c8w7CHwmZVmy+n/XEtOOv4AFhLXzm6Fw=
 github.com/go-acme/tencentclouddnspod v1.3.131/go.mod h1:k16hkO9WcDw+4U2oCjdJdTQ7/MpYeA1HrnDmW9lIzdY=
 github.com/go-acme/tencentedgdeone v1.3.186 h1:/vgNw6yTmtSdf4oNr5SZSgqy3syeuXsB6WcWC1FkrG8=
@@ -757,6 +759,8 @@ go.etcd.io/etcd/client/v3 v3.5.0/go.mod h1:AIKXXVX/DQXtfTEqBryiLTUXwON+GuvO6Z7lL
 go.mongodb.org/mongo-driver v1.13.1/go.mod h1:wcDf1JBCXy2mOW0bWHwO/IOYqdca1MPCwDtFu/Z9+eo=
 go.mongodb.org/mongo-driver v1.17.10 h1:kdAgQvu8TROXZpSkJQd5wzfaNCCrMbpZyKFtQ6qkPCE=
 go.mongodb.org/mongo-driver v1.17.10/go.mod h1:LlOhpH5NUEfhxcAwG0UEkMqwYcc4JU18gtCdGudk/tQ=
+go.mongodb.org/mongo-driver/v2 v2.10.1 h1:FScYVU+0h/zERnvYemJix3ZDgeU2QGmC8EuXLSWLdf8=
+go.mongodb.org/mongo-driver/v2 v2.10.1/go.mod h1:PxPyIAlsI1jkYZvUNfTr++ggyBP+RSaxHYctt6TcZc4=
 go.opencensus.io v0.21.0/go.mod h1:mSImk1erAIZhrmZN+AvHh14ztQfjbGwt4TtuofqLduU=
 go.opencensus.io v0.22.0/go.mod h1:+kGneAE2xo2IficOXnaByMWTGM9T73dGwxeWcUqIpI8=
 go.opencensus.io v0.22.2/go.mod h1:yxeiOL68Rb0Xd1ddK5vPZ/oVn4vY4Ynel7k9FzqtOIw=
