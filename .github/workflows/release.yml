@@ -62,10 +62,17 @@ jobs:
   # 其他 job 显式 needs: version-gate，保证构建、打包、部署都在门禁通过后才执行。
   version-gate:
     runs-on: ubuntu-26.04
+    # release-version-action 的 7 个字段全部向下游透传，任何字段都不在门禁层丢弃。
+    # 下游按需取用：tag=标识、version=应用版本、prerelease=布尔开关、
+    # version_type=人读类型、channel=渠道、version_base=安装包版本、version_pkg=打包版本。
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      version_type: ${{ steps.version.outputs.version_type }}
+      channel: ${{ steps.version.outputs.channel }}
+      version_base: ${{ steps.version.outputs.version_base }}
+      version_pkg: ${{ steps.version.outputs.version_pkg }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
@@ -102,9 +109,14 @@ jobs:
     outputs:
       tag: ${{ needs.version-gate.outputs.tag }}
       version: ${{ needs.version-gate.outputs.version }}
+      # app_version 等价于插件的 version_base，保留旧名字兼容下游引用。
       app_version: ${{ steps.gen.outputs.app_version }}
       pre_release: ${{ steps.gen.outputs.pre_release }}
       release_title: ${{ steps.gen.outputs.release_title }}
+      version_type: ${{ steps.gen.outputs.version_type }}
+      channel: ${{ steps.gen.outputs.channel }}
+      version_base: ${{ steps.gen.outputs.version_base }}
+      version_pkg: ${{ steps.gen.outputs.version_pkg }}
       build_time: ${{ steps.gen.outputs.build_time }}
       git_commit: ${{ steps.gen.outputs.git_commit }}
       git_commit_full: ${{ steps.gen.outputs.git_commit_full }}
@@ -133,22 +145,40 @@ jobs:
           VERSION: ${{ needs.version-gate.outputs.version }}
           TAG: ${{ needs.version-gate.outputs.tag }}
           PRERELEASE: ${{ needs.version-gate.outputs.prerelease }}
+          VERSION_TYPE: ${{ needs.version-gate.outputs.version_type }}
+          CHANNEL: ${{ needs.version-gate.outputs.channel }}
+          VERSION_BASE: ${{ needs.version-gate.outputs.version_base }}
+          VERSION_PKG: ${{ needs.version-gate.outputs.version_pkg }}
         run: |
           set -euo pipefail
 
-          APP_VERSION="${VERSION%%-*}"
+          # 安装包版本直接取插件的 version_base，不再用 ${VERSION%%-*} 手工截断：
+          # 插件对 nightly 推导出的基版本同样给出三段数字，手写截断在 X.Y 场景会漏。
+          APP_VERSION="${VERSION_BASE}"
           if printf '%s' "${APP_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             :
-          elif printf '%s' "${APP_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+$'; then
-            APP_VERSION="${APP_VERSION}.0"
           else
-            echo "::error::版本号 ${TAG} 必须是 X.Y.Z 或 X.Y（预发布版本取 - 前的核心部分）"
+            echo "::error::插件返回的 version_base=${VERSION_BASE} 不是 X.Y.Z，tag=${TAG}"
             exit 1
           fi
 
+          # prerelease 与 channel 必须自洽：stable ↔ false，其余渠道 ↔ true。
+          if [ "${CHANNEL}" = "stable" ] && [ "${PRERELEASE}" != "false" ]; then
+            echo "::error::channel=stable 但 prerelease=${PRERELEASE}，版本字段不自洽"
+            exit 1
+          fi
+          if [ "${CHANNEL}" != "stable" ] && [ "${PRERELEASE}" != "true" ]; then
+            echo "::error::channel=${CHANNEL} 但 prerelease=${PRERELEASE}，版本字段不自洽"
+            exit 1
+          fi
+
+          printf '版本解析结果: tag=%s version=%s version_type=%s channel=%s version_base=%s version_pkg=%s prerelease=%s\n' \
+            "${TAG}" "${VERSION}" "${VERSION_TYPE}" "${CHANNEL}" "${APP_VERSION}" "${VERSION_PKG}" "${PRERELEASE}"
+
           PROJECT_NAME="CertFlow"
           if [ "${PRERELEASE}" = "true" ]; then
-            RELEASE_TITLE="${PROJECT_NAME} ${TAG} (预发布)"
+            # version_type 是插件给出的人读类型（正式版 / 预发布），标题不再硬编码中文。
+            RELEASE_TITLE="${PROJECT_NAME} ${TAG} (${VERSION_TYPE})"
           else
             RELEASE_TITLE="${PROJECT_NAME} ${TAG}"
           fi
@@ -159,6 +189,10 @@ jobs:
             echo "app_version=${APP_VERSION}"
             echo "pre_release=${PRERELEASE}"
             echo "release_title=${RELEASE_TITLE}"
+            echo "version_type=${VERSION_TYPE}"
+            echo "channel=${CHANNEL}"
+            echo "version_base=${VERSION_BASE}"
+            echo "version_pkg=${VERSION_PKG}"
             echo "build_time=$(bash scripts/get-build-time.sh)"
             echo "git_commit=$(git rev-parse --short HEAD)"
             echo "git_commit_full=$(git rev-parse HEAD)"
@@ -663,11 +697,15 @@ jobs:
           wails3 task common:generate:icons
           wails3 task common:update:build-assets
 
-      # 放在 build-assets 之后：万一步骤 B 会重写 nfpm.yaml，这里再覆盖一次
+      # 放在 build-assets 之后：万一步骤 B 会重写 nfpm.yaml，这里再覆盖一次。
+      # nfpm 的 version 用 version_base（三段纯数字）：pm 包版本要可被包管理器排序；
+      # version_pkg（带 ~）只用于制品文件名与镜像元数据，因为 Arch 的 pkgver 不接受 ~。
       - name: 同步 Linux 包版本
         shell: bash
+        env:
+          VERSION_BASE: ${{ needs.prepare.outputs.version_base }}
         run: |
-          sed -i -E "s/^version: .*/version: \"${{ needs.prepare.outputs.app_version }}\"/" build/linux/nfpm/nfpm.yaml
+          sed -i -E "s/^version: .*/version: \"${VERSION_BASE}\"/" build/linux/nfpm/nfpm.yaml
           grep -n '^version:' build/linux/nfpm/nfpm.yaml
 
       # Linux 固定用 mattn（CGO）+ sqlite_mattn，与原生 job 的 Linux 分支一致；镜像自带 gcc。
@@ -680,13 +718,19 @@ jobs:
 
       - name: 重命名产物
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          VERSION_PKG: ${{ needs.prepare.outputs.version_pkg }}
         run: |
           set -euo pipefail
           shopt -s nullglob
 
-          VERSION="${{ needs.prepare.outputs.version }}"
           ARCH="${{ matrix.goarch }}"
+          # 升级包与 AppImage 用完整 version（与 tag 对得上，便于用户辨识）；
+          # 发行版包（deb/rpm/pkg.tar.zst）用 version_pkg，~ 是 Debian 版本序语义：
+          # 1.2.3~rc.1 会排在 1.2.3 之前，正式版不会被预发布"盖住"。
           BASE="CertFlow-${VERSION}-linux-${ARCH}"
+          PKG_BASE="CertFlow-${VERSION_PKG}-linux-${ARCH}"
 
           cd bin
           rm -rf renamed
@@ -702,7 +746,11 @@ jobs:
               *.pkg.tar.zst) ext=".pkg.tar.zst" ;;
               *) ext=".${pkg##*.}" ;;
             esac
-            mv "$pkg" "renamed/${BASE}${ext}"
+            name_base="${BASE}"
+            if [ "$ext" != ".AppImage" ]; then
+              name_base="${PKG_BASE}"
+            fi
+            mv "$pkg" "renamed/${name_base}${ext}"
             found=1
           done
 
@@ -732,6 +780,8 @@ jobs:
       # 归一化后的 tag：v1.2.3 / v1.2.3-rc.1 / v1.2.4-nightly.20260101
       VERSION: ${{ needs.prepare.outputs.tag }}
       PRERELEASE: ${{ needs.prepare.outputs.pre_release }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
+      VERSION_PKG: ${{ needs.prepare.outputs.version_pkg }}
 
     steps:
       - name: 检出代码
@@ -795,6 +845,8 @@ jobs:
           {
             printf '# build_time=%s\n' "${{ needs.prepare.outputs.build_time }}"
             printf '# git_commit=%s\n' "${{ needs.prepare.outputs.git_commit }}"
+            # 打包版本随校验和一起发布，便于下载方核对包名里的 ~ 版本（sha256sum 忽略 # 行）。
+            printf '# channel=%s version_pkg=%s\n' "${CHANNEL}" "${VERSION_PKG}"
           } >> SHA256SUMS
 
           echo "SHA256SUMS："
@@ -837,6 +889,8 @@ jobs:
     name: 发布发版公告
     needs: [version-gate, release]
     runs-on: ubuntu-26.04
+    # 渠道判断用插件的 channel，不再让插件靠 tag 正则各自猜；skip_versions 留作二次兜底。
+    if: ${{ needs.version-gate.outputs.channel != 'nightly' }}
     continue-on-error: true
     permissions:
       contents: read
@@ -957,8 +1011,10 @@ jobs:
     if: ${{ needs.release.result == 'success' }}
     env:
       SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
-      # 预发布标记（来自版本号后缀）；版本号 / tag / 构建时间在步骤里直接取 prepare 的输出
+      # 预发布标记 / 渠道 / 人读版本类型都来自插件，不在通知里重新解析 tag。
       PRERELEASE: ${{ needs.prepare.outputs.pre_release }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
+      VERSION_TYPE: ${{ needs.prepare.outputs.version_type }}
     steps:
       - name: 发送 ServerChan3 通知
         if: ${{ env.SERVERCHAN_SENDKEY != '' }}
@@ -1012,12 +1068,13 @@ jobs:
           }
 
           TITLE="CertFlow ${TAG} 构建完成"
-          TAGS="CertFlow|stable"
+          TAGS="CertFlow|${CHANNEL}"
           if [ "${PRERELEASE}" = "true" ]; then
-            TITLE="CertFlow ${TAG} (预发布) 构建完成"
-            TAGS="CertFlow|prerelease"
+            TITLE="CertFlow ${TAG} (${VERSION_TYPE}) 构建完成"
+            TAGS="CertFlow|${CHANNEL}|prerelease"
           fi
           DESP="**版本**: \`${VERSION}\`  "$'\n'
+          DESP="${DESP}**类型 / 渠道**: ${VERSION_TYPE} / ${CHANNEL}  "$'\n'
           DESP="${DESP}**构建时间**: ${BUILD_TIME_CN}  "$'\n'
           DESP="${DESP}**Git 提交**: ${{ needs.prepare.outputs.git_commit }}  "$'\n'
           DESP="${DESP}**GitHub Release**: [${TAG}](${GH_RELEASE_URL})  "$'\n'

@@ -32,9 +32,15 @@
         default_nightly: true # 仅影响空版本：为 true 时空版本等价于显式传 version: nightly；版本号非空时原样解析，不受该开关影响
         fetch_tags: true
         nightly_fallback: zero
+      # 与 GitHub 镜像工作流同口径：7 个输出全部导出并透传。
       exports:
         tag: INTERIOR_VERSION
+        version: INTERIOR_VERSION_NO_V
         prerelease: INTERIOR_PRERELEASE
+        version_type: INTERIOR_VERSION_TYPE
+        channel: INTERIOR_CHANNEL
+        version_base: INTERIOR_VERSION_BASE
+        version_pkg: INTERIOR_VERSION_PKG
 
     - name: 通知 Docker 版本门禁通过
       type: cnb:resolve
@@ -42,7 +48,12 @@
         key: certflow-docker-gate
         data:
           tag: ${INTERIOR_VERSION}
+          version: ${INTERIOR_VERSION_NO_V}
           prerelease: ${INTERIOR_PRERELEASE}
+          version_type: ${INTERIOR_VERSION_TYPE}
+          channel: ${INTERIOR_CHANNEL}
+          version_base: ${INTERIOR_VERSION_BASE}
+          version_pkg: ${INTERIOR_VERSION_PKG}
 
 .build_docker_amd64: &build_docker_amd64
   name: 打包 Docker 镜像（amd64）
@@ -61,7 +72,12 @@
         key: certflow-docker-gate
       exports:
         tag: INTERIOR_VERSION
+        version: INTERIOR_VERSION_NO_V
         prerelease: INTERIOR_PRERELEASE
+        version_type: INTERIOR_VERSION_TYPE
+        channel: INTERIOR_CHANNEL
+        version_base: INTERIOR_VERSION_BASE
+        version_pkg: INTERIOR_VERSION_PKG
 
     - name: 构建前端
       script: |
@@ -80,6 +96,8 @@
         set -eu
 
         : "${INTERIOR_VERSION:?版本门禁没有传回 tag，停止打包镜像}"
+        : "${INTERIOR_VERSION_PKG:?版本门禁没有传回 version_pkg，停止打包镜像}"
+        : "${INTERIOR_CHANNEL:?版本门禁没有传回 channel，停止打包镜像}"
         : "${CNB_DOCKER_REGISTRY:?缺少 CNB Docker 制品库地址}"
         : "${CNB_REPO_SLUG_LOWERCASE:?缺少小写仓库路径}"
 
@@ -89,6 +107,12 @@
           --platform linux/amd64 \
           --provenance=false \
           --sbom=false \
+          --label "org.opencontainers.image.title=CertFlow" \
+          --label "org.opencontainers.image.version=${INTERIOR_VERSION_NO_V}" \
+          --label "io.certflow.version-pkg=${INTERIOR_VERSION_PKG}" \
+          --label "io.certflow.version-base=${INTERIOR_VERSION_BASE}" \
+          --label "io.certflow.channel=${INTERIOR_CHANNEL}" \
+          --label "io.certflow.version-type=${INTERIOR_VERSION_TYPE}" \
           --tag "${docker_image}" \
           --push \
           .
@@ -117,7 +141,12 @@
         key: certflow-docker-gate
       exports:
         tag: INTERIOR_VERSION
+        version: INTERIOR_VERSION_NO_V
         prerelease: INTERIOR_PRERELEASE
+        version_type: INTERIOR_VERSION_TYPE
+        channel: INTERIOR_CHANNEL
+        version_base: INTERIOR_VERSION_BASE
+        version_pkg: INTERIOR_VERSION_PKG
 
     - name: 构建前端
       script: |
@@ -136,6 +165,8 @@
         set -eu
 
         : "${INTERIOR_VERSION:?版本门禁没有传回 tag，停止打包镜像}"
+        : "${INTERIOR_VERSION_PKG:?版本门禁没有传回 version_pkg，停止打包镜像}"
+        : "${INTERIOR_CHANNEL:?版本门禁没有传回 channel，停止打包镜像}"
         : "${CNB_DOCKER_REGISTRY:?缺少 CNB Docker 制品库地址}"
         : "${CNB_REPO_SLUG_LOWERCASE:?缺少小写仓库路径}"
 
@@ -145,6 +176,12 @@
           --platform linux/arm64 \
           --provenance=false \
           --sbom=false \
+          --label "org.opencontainers.image.title=CertFlow" \
+          --label "org.opencontainers.image.version=${INTERIOR_VERSION_NO_V}" \
+          --label "io.certflow.version-pkg=${INTERIOR_VERSION_PKG}" \
+          --label "io.certflow.version-base=${INTERIOR_VERSION_BASE}" \
+          --label "io.certflow.channel=${INTERIOR_CHANNEL}" \
+          --label "io.certflow.version-type=${INTERIOR_VERSION_TYPE}" \
           --tag "${docker_image}" \
           --push \
           .
@@ -173,7 +210,12 @@
         key: certflow-docker-gate
       exports:
         tag: INTERIOR_VERSION
+        version: INTERIOR_VERSION_NO_V
         prerelease: INTERIOR_PRERELEASE
+        version_type: INTERIOR_VERSION_TYPE
+        channel: INTERIOR_CHANNEL
+        version_base: INTERIOR_VERSION_BASE
+        version_pkg: INTERIOR_VERSION_PKG
 
     - name: 等待 amd64 镜像
       type: cnb:await
@@ -197,8 +239,14 @@
         set -eu
 
         : "${INTERIOR_VERSION:?版本门禁没有传回 tag，停止合并镜像}"
+        : "${INTERIOR_CHANNEL:?版本门禁没有传回 channel，停止合并镜像}"
+        : "${INTERIOR_VERSION_PKG:?版本门禁没有传回 version_pkg，停止合并镜像}"
         : "${CNB_DOCKER_REGISTRY:?缺少 CNB Docker 制品库地址}"
         : "${CNB_REPO_SLUG_LOWERCASE:?缺少小写仓库路径}"
+
+        printf '镜像版本: tag=%s version=%s type=%s channel=%s version_base=%s version_pkg=%s prerelease=%s\n' \
+          "${INTERIOR_VERSION}" "${INTERIOR_VERSION_NO_V}" "${INTERIOR_VERSION_TYPE}" \
+          "${INTERIOR_CHANNEL}" "${INTERIOR_VERSION_BASE}" "${INTERIOR_VERSION_PKG}" "${INTERIOR_PRERELEASE}"
 
         image_name="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
         docker_image_full="${image_name}:${INTERIOR_VERSION}"
@@ -206,10 +254,11 @@
         docker_image_arm64="${image_name}:${INTERIOR_VERSION}-linux-arm64"
 
         set -- --tag "${docker_image_full}"
-        if [ "${INTERIOR_PRERELEASE}" = "false" ]; then
+        # latest 只跟 stable 渠道走；prerelease 同时做一致性守卫。
+        if [ "${INTERIOR_CHANNEL}" = "stable" ] && [ "${INTERIOR_PRERELEASE}" = "false" ]; then
           set -- "$@" --tag "${image_name}:latest"
         else
-          echo "预发布版本，不推送 :latest 标签"
+          echo "预发布版本（${INTERIOR_CHANNEL} / ${INTERIOR_VERSION_TYPE}），不推送 :latest 标签"
         fi
 
         docker buildx imagetools create \
