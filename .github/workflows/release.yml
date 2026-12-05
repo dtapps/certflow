@@ -222,8 +222,8 @@ jobs:
         shell: bash
         run: make fetch-scripts
 
-      # 构建参数（BUILD_TIME / GIT_COMMIT）已由 prepare job 统一生成，这里直接引用，
-      # 保证所有平台注入的 build_time 与 SHA256SUMS 写入的 build_time 完全一致。
+      # prepare 的 build_time / git_commit 仅作发布元数据（Release 正文、SHA256SUMS 注释）；
+      # 二进制内注入的 BUILD_TIME / GIT_COMMIT 由 Taskfile.yml 的动态变量在各腿自行计算。
       - name: 打印构建参数
         shell: bash
         run: |
@@ -395,7 +395,9 @@ jobs:
         run: |
           wails3 task common:update:build-assets
 
-      # 提前拼好所有「跨平台一致」的构建参数，写入 $GITHUB_ENV 供下方构建/打包/签名步骤复用单一字符串，
+      # 提前拼好所有「跨平台一致」的构建参数，写入 $GITHUB_ENV 供下方构建/打包/签名步骤复用单一字符串
+      # BUILD_TIME / GIT_COMMIT 不在这里传：Taskfile.yml 的动态变量会自行计算（每条腿各自取值），
+      # prepare 的 build_time / git_commit 仅作发布元数据（Release 正文、SHA256SUMS 注释）。
       - name: 准备构建参数
         shell: bash
         env:
@@ -406,7 +408,7 @@ jobs:
           if [ -n "$EXTRA_TAGS" ]; then
             EXTRA_ARGS="EXTRA_TAGS=$EXTRA_TAGS"
           fi
-          BUILD_ARGS="PRODUCTION=true BUILD_TIME=${{ needs.prepare.outputs.build_time }} VERSION=${{ needs.prepare.outputs.version }} GIT_COMMIT=${{ needs.prepare.outputs.git_commit }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN $CGO_FLAG $EXTRA_ARGS"
+          BUILD_ARGS="PRODUCTION=true VERSION=${{ needs.prepare.outputs.version }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN $CGO_FLAG $EXTRA_ARGS"
           echo "BUILD_ARGS=$BUILD_ARGS" >> "$GITHUB_ENV"
           echo "BUILD_ARGS=$BUILD_ARGS"
 
@@ -669,10 +671,11 @@ jobs:
           grep -n '^version:' build/linux/nfpm/nfpm.yaml
 
       # Linux 固定用 mattn（CGO）+ sqlite_mattn，与原生 job 的 Linux 分支一致；镜像自带 gcc。
+      # BUILD_TIME / GIT_COMMIT 不在这里传：Taskfile.yml 的动态变量会自行计算。
       - name: 打包（linux / ${{ matrix.goarch }}）
         shell: bash
         run: |
-          BUILD_ARGS="PRODUCTION=true BUILD_TIME=${{ needs.prepare.outputs.build_time }} VERSION=${{ needs.prepare.outputs.version }} GIT_COMMIT=${{ needs.prepare.outputs.git_commit }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN CGO_ENABLED=1 EXTRA_TAGS=sqlite_mattn"
+          BUILD_ARGS="PRODUCTION=true VERSION=${{ needs.prepare.outputs.version }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN CGO_ENABLED=1 EXTRA_TAGS=sqlite_mattn"
           wails3 task linux:package ARCH=${{ matrix.goarch }} $BUILD_ARGS
 
       - name: 重命名产物

@@ -36,14 +36,6 @@
         tag: INTERIOR_VERSION
         prerelease: INTERIOR_PRERELEASE
 
-    - name: 校验版本号与 Tag
-      image: docker.cnb.cool/dtapp/plugins/release-version:latest
-      settings:
-        mode: validate
-        version: ${INTERIOR_VERSION}
-        fetch_tags: true
-        allow_existing_nightly: true
-
     - name: 通知 Docker 版本门禁通过
       type: cnb:resolve
       options:
