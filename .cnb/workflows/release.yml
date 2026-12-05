@@ -90,35 +90,6 @@
         git checkout -- scripts/ci
         make fetch-scripts
 
-    # 生成 Release 选项文件，供 git:release 的 optionsFrom 读取。
-    #
-    # 为什么不用 options 里的 ${INTERIOR_PRERELEASE} 直接插值：preRelease 的类型是严格的
-    # Boolean，而变量替换产出的是字符串 "false"，字符串在布尔位置上容易被当成真值，
-    # 导致正式版也被勾成预发布。走 optionsFrom 读到的是 JSON 里真正的布尔值，没有这个歧义。
-    # descriptionFromFile 同理：正文里有反引号、管道符和换行，塞进插值里容易被转义毁掉。
-    - name: 生成 Release 选项文件
-      script: |
-        set -eu
-        # 空值写进配置后 git:release 会当成脏配置，报错还落在「发布」那一步，跟真正的原因隔了三屏。
-        # 空就直接死在这一步。
-        : "${INTERIOR_VERSION:?INTERIOR_VERSION 为空——第一步没跑成功}"
-        : "${INTERIOR_PRERELEASE:?INTERIOR_PRERELEASE 为空——第一步没跑成功}"
-
-        # 标题统一带项目名前缀（与 GitHub 的 .github/workflows/release.yml 同口径，改名字两边一起改）
-        project_name="CertFlow"
-
-        if [ "${INTERIOR_PRERELEASE}" = "true" ]; then
-          release_title="${project_name} ${INTERIOR_VERSION} (预发布)"
-          prerelease_json=true
-        else
-          release_title="${project_name} ${INTERIOR_VERSION}"
-          prerelease_json=false
-        fi
-
-        printf '{\n  "tag": "%s",\n  "title": "%s",\n  "descriptionFromFile": "release_body.md",\n  "preRelease": %s\n}\n' \
-          "${INTERIOR_VERSION}" "${release_title}" "${prerelease_json}" > ./.cnb-release-options.json
-        cat ./.cnb-release-options.json
-
     - name: 从 GitHub Release 下载构建产物
       script: |
         TAG="${INTERIOR_VERSION}"
@@ -192,23 +163,42 @@
         fetch_tags: true
         fetch_history: true
 
-    # 删除已存在的 Release 与 Tag，再重建，避免旧附件堆积。
-    # Release 与 tag 是两个对象，必须分别删；实现与 GitHub 共用
-    # scripts/ci/delete-release.sh（CNB 删 tag 走 /-/git/tags/…，删完会复查确认）。
-    # CNB_TOKEN 需 repo-release:rw 权限，CNB_API_ENDPOINT 由流水线自动注入。
-    - name: 删除已存在的 Release 与 Tag
-      shell: true
-      script: |
-        set -eu
-        sh scripts/ci/delete-release.sh --platform cnb --tag "${INTERIOR_VERSION}"
-
     # https://docs.cnb.cool/zh/build/internal-steps.html#git-release
-    - name: 创建 Release
+    # 按版本号后缀拆成两个 git:release（stage 级 if 分流，不满足条件的直接跳过）：
+    # - 无后缀（如 v1.2.3）-> 正式版：preRelease=false、latest=true；
+    # - 带后缀（rc/beta/alpha/nightly，如 v1.2.3-rc.1）-> 预发布：preRelease=true、latest=false，
+    #   预发布不抢占「最新版本」标记，避免 rc/nightly 把正式版的 latest 顶掉。
+    # 布尔值都是静态字面量、不走变量插值（插值产出字符串 "false"，在 Boolean 位置会被当真值）。
+    # overlying=false：先删后建，重复发布同一版本时旧 Release（含附件）先清掉再重建。
+    # 标题统一带项目名前缀（与 GitHub 的 .github/workflows/release.yml 同口径，改名字两边一起改）。
+    - name: 发布正式版 Release
       type: git:release
-      # tag / title / preRelease / description 全部来自上一步写出的 JSON。
-      # 版本号带 -rc / -beta / -alpha / -nightly 后缀才勾选「预发布」，正式版不勾，
-      # 不接受人工输入。overlying 默认 false（先删再建），与上方「删除已存在的 Release 与 Tag」一致。
-      optionsFrom: ./.cnb-release-options.json
+      if: |
+        case "${INTERIOR_VERSION}" in
+          *-*) exit 1 ;;
+        esac
+      options:
+        tag: ${INTERIOR_VERSION}
+        title: CertFlow ${INTERIOR_VERSION}
+        descriptionFromFile: release_body.md
+        overlying: false
+        preRelease: false
+        latest: true
+
+    - name: 发布预发布 Release
+      type: git:release
+      if: |
+        case "${INTERIOR_VERSION}" in
+          *-*) ;;
+          *) exit 1 ;;
+        esac
+      options:
+        tag: ${INTERIOR_VERSION}
+        title: CertFlow ${INTERIOR_VERSION} (预发布)
+        descriptionFromFile: release_body.md
+        overlying: false
+        preRelease: true
+        latest: false
 
     # https://docs.cnb.cool/zh/plugin/public/cnbcool/attachments.html
     - name: 上传 Release 附件
