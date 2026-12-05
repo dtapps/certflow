@@ -45,7 +45,7 @@ jobs:
       # fetch_tags 让 nightly 能取最近正式版推导基版本
       - name: 解析版本号
         id: version
-        uses: dtapps/release-version-action@v1.0.8
+        uses: dtapps/release-version-action@v1.0.10
         with:
           mode: parse
           version: ${{ github.event_name == 'schedule' && 'nightly' || inputs.version }}
