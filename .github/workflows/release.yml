@@ -58,14 +58,21 @@ concurrency:
   queue: max
 
 jobs:
-  # 版本门禁：解析 + 校验放在独立 job，任一失败都会让其余 job（含 prepare）整体跳过。
-  # 其他 job 显式 needs: version-gate，保证构建、打包、部署都在门禁通过后才执行。
+  # 版本门禁：解析 + 校验放在独立 job，任一失败都会让其余 job 整体跳过。
+  # 其他 job 直接用 needs.version-gate.outputs.* 消费插件结果。
   version-gate:
     runs-on: ubuntu-26.04
+    # release-version-action 的 7 个字段全部向下游透传，任何字段都不在门禁层丢弃。
+    # 下游按需取用：tag=标识、version=应用版本、prerelease=布尔开关、
+    # version_type=人读类型、channel=渠道、version_base=安装包版本、version_pkg=打包版本。
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      version_type: ${{ steps.version.outputs.version_type }}
+      channel: ${{ steps.version.outputs.channel }}
+      version_base: ${{ steps.version.outputs.version_base }}
+      version_pkg: ${{ steps.version.outputs.version_pkg }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
@@ -94,81 +101,11 @@ jobs:
           # nightly 同一天重跑允许复用同名 Tag（发布阶段会先删旧 Release/Tag 再重建）。
           allow_existing_nightly: true
 
-  # 统一生成构建参数（BUILD_TIME / GIT_COMMIT），确保「所有平台注入的 build_time」
-  # 与 Release 正文里的构建时间完全一致。版本号直接取 version-gate 的门禁结果。
-  prepare:
-    needs: version-gate
-    runs-on: ubuntu-26.04
-    outputs:
-      tag: ${{ needs.version-gate.outputs.tag }}
-      version: ${{ needs.version-gate.outputs.version }}
-      app_version: ${{ steps.gen.outputs.app_version }}
-      pre_release: ${{ steps.gen.outputs.pre_release }}
-      release_title: ${{ steps.gen.outputs.release_title }}
-      build_time: ${{ steps.gen.outputs.build_time }}
-      git_commit: ${{ steps.gen.outputs.git_commit }}
-      git_commit_full: ${{ steps.gen.outputs.git_commit_full }}
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-
-      # 缓存同步下来的模板脚本；key 绑定仓库内脚本内容，脚本一改就换新缓存，
-      # 避免旧缓存把已跟踪脚本（如 resolve-prerelease.sh）恢复成旧版本。
-      - name: 缓存脚本
-        uses: actions/cache@v6
-        with:
-          path: scripts/ci
-          key: ci-scripts-${{ hashFiles('scripts/ci/**') }}
-
-      - name: 同步脚本
-        shell: bash
-        run: make fetch-scripts
-
-      - name: 处理版本号与发布参数
-        id: gen
-        shell: bash
-        env:
-          VERSION: ${{ needs.version-gate.outputs.version }}
-          TAG: ${{ needs.version-gate.outputs.tag }}
-          PRERELEASE: ${{ needs.version-gate.outputs.prerelease }}
-        run: |
-          set -euo pipefail
-
-          APP_VERSION="${VERSION%%-*}"
-          if printf '%s' "${APP_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            :
-          elif printf '%s' "${APP_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+$'; then
-            APP_VERSION="${APP_VERSION}.0"
-          else
-            echo "::error::版本号 ${TAG} 必须是 X.Y.Z 或 X.Y（预发布版本取 - 前的核心部分）"
-            exit 1
-          fi
-
-          PROJECT_NAME="CertFlow"
-          if [ "${PRERELEASE}" = "true" ]; then
-            RELEASE_TITLE="${PROJECT_NAME} ${TAG} (预发布)"
-          else
-            RELEASE_TITLE="${PROJECT_NAME} ${TAG}"
-          fi
-
-          {
-            echo "tag=${TAG}"
-            echo "version=${VERSION}"
-            echo "app_version=${APP_VERSION}"
-            echo "pre_release=${PRERELEASE}"
-            echo "release_title=${RELEASE_TITLE}"
-            echo "build_time=$(bash scripts/get-build-time.sh)"
-            echo "git_commit=$(git rev-parse --short HEAD)"
-            echo "git_commit_full=$(git rev-parse HEAD)"
-          } >> "$GITHUB_OUTPUT"
-
   # macOS / Windows：只能用各自的原生 runner（容器方案对这两个平台不适用），
   # 所以保留原生环境 + setup-go / setup-node / pnpm / wails3 安装。
   # Linux 的两条腿在下面的 build-linux 里跑，用统一 CI 镜像。
   build:
-    needs: [version-gate, prepare]
+    needs: version-gate
     strategy:
       fail-fast: false
       matrix:
@@ -221,16 +158,6 @@ jobs:
       - name: 同步脚本
         shell: bash
         run: make fetch-scripts
-
-      # prepare 的 build_time / git_commit 仅作发布元数据（Release 正文、SHA256SUMS 注释）；
-      # 二进制内注入的 BUILD_TIME / GIT_COMMIT 由 Taskfile.yml 的动态变量在各腿自行计算。
-      - name: 打印构建参数
-        shell: bash
-        run: |
-          echo "BUILD_TIME=${{ needs.prepare.outputs.build_time }}"
-          echo "VERSION=${{ needs.prepare.outputs.version }}"
-          echo "GIT_COMMIT=${{ needs.prepare.outputs.git_commit }}"
-          echo "PLATFORM=${{ matrix.goos }}/${{ matrix.goarch }}"
 
       - name: 打印系统信息
         shell: bash
@@ -369,7 +296,7 @@ jobs:
           GOBIN: ${{ env.GO_BIN_DIR }}
           # 必须写纯数字版本（X.Y.Z）：NSIS 的 VIProductVersion / macOS 的
           # CFBundleShortVersionString 都不接受 -rc.1 这类后缀（会报 invalid VIFileVersion format）。
-          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          APP_VERSION: ${{ needs.version-gate.outputs.version_base }}
         run: |
           # 用脚本而不是内联 sed：内联正则只匹配双引号，而 build/config.yml 的值用的是单引号，
           # 一行都匹配不到时 sed 依然返回 0，「版本号没写进去」被静默吞掉（曾经就这么把
@@ -397,7 +324,7 @@ jobs:
 
       # 提前拼好所有「跨平台一致」的构建参数，写入 $GITHUB_ENV 供下方构建/打包/签名步骤复用单一字符串
       # BUILD_TIME / GIT_COMMIT 不在这里传：Taskfile.yml 的动态变量会自行计算（每条腿各自取值），
-      # prepare 的 build_time / git_commit 仅作发布元数据（Release 正文、SHA256SUMS 注释）。
+      # 发布元数据在 release job 内生成。
       - name: 准备构建参数
         shell: bash
         env:
@@ -408,7 +335,7 @@ jobs:
           if [ -n "$EXTRA_TAGS" ]; then
             EXTRA_ARGS="EXTRA_TAGS=$EXTRA_TAGS"
           fi
-          BUILD_ARGS="PRODUCTION=true VERSION=${{ needs.prepare.outputs.version }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN $CGO_FLAG $EXTRA_ARGS"
+          BUILD_ARGS="PRODUCTION=true VERSION=${{ needs.version-gate.outputs.version }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN $CGO_FLAG $EXTRA_ARGS"
           echo "BUILD_ARGS=$BUILD_ARGS" >> "$GITHUB_ENV"
           echo "BUILD_ARGS=$BUILD_ARGS"
 
@@ -489,7 +416,7 @@ jobs:
       - name: 重命名产物
         shell: bash
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
+          VERSION="${{ needs.version-gate.outputs.version }}"
           PLATFORM="${{ matrix.goos }}"
           ARCH="${{ matrix.goarch }}"
 
@@ -572,7 +499,7 @@ jobs:
   # Linux 两腿跑在组织统一镜像里（amd64 / arm64 原生镜像），免去 apt 装 GTK/WebKit、
   # setup-go 与 go install wails3；macOS / Windows 用不了容器，留在上面原生 job。
   build-linux:
-    needs: [version-gate, prepare]
+    needs: version-gate
     strategy:
       fail-fast: false
       matrix:
@@ -650,7 +577,7 @@ jobs:
         env:
           # 包内版本必须是纯数字（X.Y.Z）：deb/rpm/Arch 的 pkgver 与 NSIS 的
           # VIProductVersion 都不接受 -rc.1 这类后缀。
-          APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          APP_VERSION: ${{ needs.version-gate.outputs.version_base }}
         run: |
           # 统一走 scripts/ci/sync-build-version.sh：引号无关地改写 + 写后校验，
           # 避免「sed 没匹配到却返回 0」把版本号没写进去的问题静默带过。
@@ -663,11 +590,15 @@ jobs:
           wails3 task common:generate:icons
           wails3 task common:update:build-assets
 
-      # 放在 build-assets 之后：万一步骤 B 会重写 nfpm.yaml，这里再覆盖一次
+      # 放在 build-assets 之后：万一步骤 B 会重写 nfpm.yaml，这里再覆盖一次。
+      # nfpm 的 version 用 version_base（三段纯数字）：pm 包版本要可被包管理器排序；
+      # version_pkg（带 ~）只用于制品文件名与镜像元数据，因为 Arch 的 pkgver 不接受 ~。
       - name: 同步 Linux 包版本
         shell: bash
+        env:
+          VERSION_BASE: ${{ needs.version-gate.outputs.version_base }}
         run: |
-          sed -i -E "s/^version: .*/version: \"${{ needs.prepare.outputs.app_version }}\"/" build/linux/nfpm/nfpm.yaml
+          sed -i -E "s/^version: .*/version: \"${VERSION_BASE}\"/" build/linux/nfpm/nfpm.yaml
           grep -n '^version:' build/linux/nfpm/nfpm.yaml
 
       # Linux 固定用 mattn（CGO）+ sqlite_mattn，与原生 job 的 Linux 分支一致；镜像自带 gcc。
@@ -675,18 +606,24 @@ jobs:
       - name: 打包（linux / ${{ matrix.goarch }}）
         shell: bash
         run: |
-          BUILD_ARGS="PRODUCTION=true VERSION=${{ needs.prepare.outputs.version }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN CGO_ENABLED=1 EXTRA_TAGS=sqlite_mattn"
+          BUILD_ARGS="PRODUCTION=true VERSION=${{ needs.version-gate.outputs.version }} GITHUB_TOKEN=$UPDATER_TOKEN CNB_TOKEN=$CNB_TOKEN CGO_ENABLED=1 EXTRA_TAGS=sqlite_mattn"
           wails3 task linux:package ARCH=${{ matrix.goarch }} $BUILD_ARGS
 
       - name: 重命名产物
         shell: bash
+        env:
+          VERSION: ${{ needs.version-gate.outputs.version }}
+          VERSION_PKG: ${{ needs.version-gate.outputs.version_pkg }}
         run: |
           set -euo pipefail
           shopt -s nullglob
 
-          VERSION="${{ needs.prepare.outputs.version }}"
           ARCH="${{ matrix.goarch }}"
+          # 升级包与 AppImage 用完整 version（与 tag 对得上，便于用户辨识）；
+          # 发行版包（deb/rpm/pkg.tar.zst）用 version_pkg，~ 是 Debian 版本序语义：
+          # 1.2.3~rc.1 会排在 1.2.3 之前，正式版不会被预发布"盖住"。
           BASE="CertFlow-${VERSION}-linux-${ARCH}"
+          PKG_BASE="CertFlow-${VERSION_PKG}-linux-${ARCH}"
 
           cd bin
           rm -rf renamed
@@ -702,7 +639,11 @@ jobs:
               *.pkg.tar.zst) ext=".pkg.tar.zst" ;;
               *) ext=".${pkg##*.}" ;;
             esac
-            mv "$pkg" "renamed/${BASE}${ext}"
+            name_base="${BASE}"
+            if [ "$ext" != ".AppImage" ]; then
+              name_base="${PKG_BASE}"
+            fi
+            mv "$pkg" "renamed/${name_base}${ext}"
             found=1
           done
 
@@ -724,14 +665,19 @@ jobs:
   # 所有平台构建完成后，发布 GitHub Release。
   # 正文由 dtapps/release-changelog-action 生成，CNB 复用这份正文，只换下载链接域名。
   release:
-    needs: [version-gate, build, build-linux, prepare]
+    needs: [version-gate, build, build-linux]
     runs-on: ubuntu-26.04
+    outputs:
+      build_time: ${{ steps.meta.outputs.build_time }}
+      git_commit: ${{ steps.meta.outputs.git_commit }}
 
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # 归一化后的 tag：v1.2.3 / v1.2.3-rc.1 / v1.2.4-nightly.20260101
-      VERSION: ${{ needs.prepare.outputs.tag }}
-      PRERELEASE: ${{ needs.prepare.outputs.pre_release }}
+      VERSION: ${{ needs.version-gate.outputs.tag }}
+      PRERELEASE: ${{ needs.version-gate.outputs.prerelease }}
+      CHANNEL: ${{ needs.version-gate.outputs.channel }}
+      VERSION_PKG: ${{ needs.version-gate.outputs.version_pkg }}
 
     steps:
       - name: 检出代码
@@ -753,6 +699,14 @@ jobs:
         shell: bash
         run: make fetch-scripts
 
+      - name: 生成发布元数据
+        id: meta
+        shell: bash
+        run: |
+          echo "build_time=$(bash scripts/get-build-time.sh)" >> "$GITHUB_OUTPUT"
+          echo "git_commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "git_commit_full=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: 下载所有产物
         uses: actions/download-artifact@v8
         with:
@@ -772,8 +726,8 @@ jobs:
           # 文件名与 updater provider 默认 gitCommitFile / buildTimeFile 对齐。
           # 正式版不需要这两个文件（正式版通过 tag 比对来更新）。
           if [ "${PRERELEASE}" = "true" ]; then
-            printf '%s\n' "${{ needs.prepare.outputs.build_time }}" > BUILD_TIME
-            printf '%s\n' "${{ needs.prepare.outputs.git_commit }}" > GIT_COMMIT
+            printf '%s\n' "${{ steps.meta.outputs.build_time }}" > BUILD_TIME
+            printf '%s\n' "${{ steps.meta.outputs.git_commit }}" > GIT_COMMIT
             echo "已生成 BUILD_TIME / GIT_COMMIT（预发布版本）"
           fi
           # 用 GLOBIGNORE 排除自身及不纳入校验的文件，输出裸文件名（无 "./" 前缀），与 updater 解析匹配。
@@ -793,8 +747,10 @@ jobs:
           # 追加构建元数据注释（sha256sum 忽略 # 行）：mirror_updater.go 靠这两行
           # 判定 nightly 是否真的更新，缺了会退回 published_at，同一 commit 重打也提示更新。
           {
-            printf '# build_time=%s\n' "${{ needs.prepare.outputs.build_time }}"
-            printf '# git_commit=%s\n' "${{ needs.prepare.outputs.git_commit }}"
+            printf '# build_time=%s\n' "${{ steps.meta.outputs.build_time }}"
+            printf '# git_commit=%s\n' "${{ steps.meta.outputs.git_commit }}"
+            # 打包版本随校验和一起发布，便于下载方核对包名里的 ~ 版本（sha256sum 忽略 # 行）。
+            printf '# channel=%s version_pkg=%s\n' "${CHANNEL}" "${VERSION_PKG}"
           } >> SHA256SUMS
 
           echo "SHA256SUMS："
@@ -805,9 +761,9 @@ jobs:
         uses: dtapps/release-changelog-action@v1.0.14
         with:
           mode: release
-          version: ${{ needs.prepare.outputs.tag }}
-          commit: ${{ needs.prepare.outputs.git_commit_full }}
-          build_time: ${{ needs.prepare.outputs.build_time }}
+          version: ${{ needs.version-gate.outputs.tag }}
+          commit: ${{ steps.meta.outputs.git_commit_full }}
+          build_time: ${{ steps.meta.outputs.build_time }}
           stable_url: https://github.com/${{ github.repository }}/releases/latest
           artifact_dir: release
           fetch_tags: false
@@ -816,11 +772,11 @@ jobs:
       - name: 发布 Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          name: ${{ needs.prepare.outputs.release_title }}
+          tag_name: ${{ needs.version-gate.outputs.tag }}
+          name: CertFlow ${{ needs.version-gate.outputs.tag }}${{ needs.version-gate.outputs.prerelease == 'true' && format(' ({0})', needs.version-gate.outputs.version_type) || '' }}
           draft: false
           # 版本号带 rc/beta/alpha/nightly 才勾选预发布，正式版不勾（不接受人工输入）
-          prerelease: ${{ needs.prepare.outputs.pre_release }}
+          prerelease: ${{ needs.version-gate.outputs.prerelease }}
           body_path: ${{ steps.changelog.outputs.body_file }}
           files: release/*
 
@@ -837,6 +793,8 @@ jobs:
     name: 发布发版公告
     needs: [version-gate, release]
     runs-on: ubuntu-26.04
+    # 渠道判断用插件的 channel，不再让插件靠 tag 正则各自猜；skip_versions 留作二次兜底。
+    if: ${{ needs.version-gate.outputs.channel != 'nightly' }}
     continue-on-error: true
     permissions:
       contents: read
@@ -879,7 +837,7 @@ jobs:
   # 授权范围勾 repo-cnb-trigger:rw。与给软件升级下载用的 CNB_TOKEN（repo-release:rw）分开建，互不干扰；
   # 创建后填到 GitHub 仓库 secret SYNC_CNB_TOKEN。
   sync-cnb:
-    needs: [version-gate, release, prepare]
+    needs: [version-gate, release]
     runs-on: ubuntu-26.04
     # 供 notify job 在通知里展示同步状态
     outputs:
@@ -887,8 +845,8 @@ jobs:
     env:
       SYNC_CNB_TOKEN: ${{ secrets.SYNC_CNB_TOKEN }}
       # 归一化后的 tag（v1.2.3 / v1.2.3-rc.1 / v1.2.4-nightly.20260101）与预发布标记，均来自版本号后缀
-      VERSION: ${{ needs.prepare.outputs.tag }}
-      PRERELEASE: ${{ needs.prepare.outputs.pre_release }}
+      VERSION: ${{ needs.version-gate.outputs.tag }}
+      PRERELEASE: ${{ needs.version-gate.outputs.prerelease }}
     steps:
       - name: 触发 CNB 同步构建
         id: trigger
@@ -952,13 +910,15 @@ jobs:
   #          带 uid 的 sendkey（sctp 开头）→ https://<uid>.push.ft07.com/send/<sendkey>.send
   notify:
     # 等 CNB 同步 job 结束（未配置 secret 时它只是跳过，不影响 success 判定）。
-    needs: [version-gate, sync-cnb, release, prepare]
+    needs: [version-gate, sync-cnb, release]
     runs-on: ubuntu-26.04
     if: ${{ needs.release.result == 'success' }}
     env:
       SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
-      # 预发布标记（来自版本号后缀）；版本号 / tag / 构建时间在步骤里直接取 prepare 的输出
-      PRERELEASE: ${{ needs.prepare.outputs.pre_release }}
+      # 预发布标记 / 渠道 / 人读版本类型都来自插件，不在通知里重新解析 tag。
+      PRERELEASE: ${{ needs.version-gate.outputs.prerelease }}
+      CHANNEL: ${{ needs.version-gate.outputs.channel }}
+      VERSION_TYPE: ${{ needs.version-gate.outputs.version_type }}
     steps:
       - name: 发送 ServerChan3 通知
         if: ${{ env.SERVERCHAN_SENDKEY != '' }}
@@ -980,9 +940,9 @@ jobs:
 
           # VERSION / TAG 来自 job 级 env（版本号后缀判定）：
           # VERSION 不带 v（0.2.9），TAG 带 v（v0.2.9），两处各用各的
-          VERSION="${{ needs.prepare.outputs.version }}"
-          TAG="${{ needs.prepare.outputs.tag }}"
-          BUILD_TIME="${{ needs.prepare.outputs.build_time }}"
+          VERSION="${{ needs.version-gate.outputs.version }}"
+          TAG="${{ needs.version-gate.outputs.tag }}"
+          BUILD_TIME="${{ needs.release.outputs.build_time }}"
           # 将 UTC 构建时间转换为中国时区（UTC+8）用于通知展示，SHA256SUMS 比对仍用原始 UTC。
           # BUILD_TIME 是 UTC ISO8601（...Z）：要显示 UTC+8 必须换时区，
           # `date -d "$BT" -u` 只是把同一时刻按 UTC 格式化（显示的还是 UTC），不能再标成 UTC+8。
@@ -1012,14 +972,15 @@ jobs:
           }
 
           TITLE="CertFlow ${TAG} 构建完成"
-          TAGS="CertFlow|stable"
+          TAGS="CertFlow|${CHANNEL}"
           if [ "${PRERELEASE}" = "true" ]; then
-            TITLE="CertFlow ${TAG} (预发布) 构建完成"
-            TAGS="CertFlow|prerelease"
+            TITLE="CertFlow ${TAG} (${VERSION_TYPE}) 构建完成"
+            TAGS="CertFlow|${CHANNEL}|prerelease"
           fi
           DESP="**版本**: \`${VERSION}\`  "$'\n'
+          DESP="${DESP}**类型 / 渠道**: ${VERSION_TYPE} / ${CHANNEL}  "$'\n'
           DESP="${DESP}**构建时间**: ${BUILD_TIME_CN}  "$'\n'
-          DESP="${DESP}**Git 提交**: ${{ needs.prepare.outputs.git_commit }}  "$'\n'
+          DESP="${DESP}**Git 提交**: ${{ needs.release.outputs.git_commit }}  "$'\n'
           DESP="${DESP}**GitHub Release**: [${TAG}](${GH_RELEASE_URL})  "$'\n'
           DESP="${DESP}**CNB Release**: [${TAG}](${CNB_RELEASE_URL})  "$'\n'
           DESP="${DESP}**镜像同步**: CNB $(sync_state "${{ needs['sync-cnb'].outputs.status }}")"

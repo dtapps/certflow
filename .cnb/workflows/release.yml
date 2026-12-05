@@ -18,41 +18,8 @@
 # prerelease=true 却挂着正式版本号的 Release）。
 # CERTFLOW_GITHUB_TOKEN 去 envs 里配置环境变量
 #
-# 版本门禁是一条独立流水线：解析 + 校验通过后用 cnb:resolve 通知发布流水线，
-# 发布流水线第一条 stage 用同 key 的 cnb:await 等待。await/resolve 只能写在 stages 里。
-# 门禁失败时不会发出通知，后续发布阶段（下载/建 Release/上传附件）全部不会执行。
-.resolve_version: &resolve_version
-  name: 版本号门禁
-  stages:
-    - name: 解析版本号
-      image: docker.cnb.cool/dtapp/plugins/release-version:latest
-      settings:
-        mode: parse
-        version: ${version}
-        default_nightly: true # 仅影响空版本：为 true 时空版本等价于显式传 version: nightly；版本号非空时原样解析，不受该开关影响
-        # 手动填 nightly 时要按最近正式版推导基版本，需要完整 tag 列表。
-        fetch_tags: true
-      exports:
-        tag: RESOLVED_TAG
-        prerelease: RESOLVED_PRERELEASE
-
-    - name: 校验版本号与 Tag
-      image: docker.cnb.cool/dtapp/plugins/release-version:latest
-      settings:
-        mode: validate
-        version: ${RESOLVED_TAG}
-        fetch_tags: true
-        # nightly 同一天重跑允许复用同名 Tag（发布阶段会先删旧 Release/Tag 再重建）。
-        allow_existing_nightly: true
-
-    - name: 通知发布流水线（cnb:resolve）
-      type: cnb:resolve
-      options:
-        key: certflow-release-gate
-        data:
-          tag: ${RESOLVED_TAG}
-          prerelease: ${RESOLVED_PRERELEASE}
-
+# 版本号解析/校验与发布在同一条流水线里：插件 exports 直接成为后续 stage 的 INTERIOR_* 变量。
+# 任一门禁 stage 失败，后面的下载/建 Release/上传附件阶段都不会执行。
 .trigger_release: &trigger_release
   name: 发布
   runner:
@@ -74,15 +41,32 @@
   env:
     GIT_SHIM_SAFE_DIRECTORY: 'true'
   stages:
-    # 前置门禁放在第一条 stage：等待「版本号门禁」流水线的 cnb:resolve 通知并接收解析结果。
-    # 门禁失败时这里等不到通知，后面包括「同步脚本」在内的所有阶段都不会执行。
-    - name: 等待版本门禁（cnb:await）
-      type: cnb:await
-      options:
-        key: certflow-release-gate
+    # 版本插件的 7 个输出直接导出为 INTERIOR_*，后续所有 stage 直接消费。
+    - name: 解析版本号
+      image: docker.cnb.cool/dtapp/plugins/release-version:latest
+      settings:
+        mode: parse
+        version: ${version}
+        default_nightly: true # 仅影响空版本：为 true 时空版本等价于显式传 version: nightly；版本号非空时原样解析，不受该开关影响
+        # 手动填 nightly 时要按最近正式版推导基版本，需要完整 tag 列表。
+        fetch_tags: true
       exports:
         tag: INTERIOR_VERSION
+        version: INTERIOR_VERSION_NO_V
         prerelease: INTERIOR_PRERELEASE
+        version_type: INTERIOR_VERSION_TYPE
+        channel: INTERIOR_CHANNEL
+        version_base: INTERIOR_VERSION_BASE
+        version_pkg: INTERIOR_VERSION_PKG
+
+    - name: 校验版本号与 Tag
+      image: docker.cnb.cool/dtapp/plugins/release-version:latest
+      settings:
+        mode: validate
+        version: ${INTERIOR_VERSION}
+        fetch_tags: true
+        # nightly 同一天重跑允许复用同名 Tag（发布阶段会先删旧 Release/Tag 再重建）。
+        allow_existing_nightly: true
 
     - name: 同步脚本
       script: |
@@ -173,10 +157,10 @@
     # 标题统一带项目名前缀（与 GitHub 的 .github/workflows/release.yml 同口径，改名字两边一起改）。
     - name: 发布正式版 Release
       type: git:release
+      # 渠道判断改用插件的 prerelease / channel，不再用 tag 的 *-* 正则猜。
       if: |
-        case "${INTERIOR_VERSION}" in
-          *-*) exit 1 ;;
-        esac
+        [ "${INTERIOR_PRERELEASE}" = "false" ] || exit 1
+        [ "${INTERIOR_CHANNEL}" = "stable" ] || exit 1
       options:
         tag: ${INTERIOR_VERSION}
         title: CertFlow ${INTERIOR_VERSION}
@@ -188,13 +172,11 @@
     - name: 发布预发布 Release
       type: git:release
       if: |
-        case "${INTERIOR_VERSION}" in
-          *-*) ;;
-          *) exit 1 ;;
-        esac
+        [ "${INTERIOR_PRERELEASE}" = "true" ] || exit 1
       options:
         tag: ${INTERIOR_VERSION}
-        title: CertFlow ${INTERIOR_VERSION} (预发布)
+        # version_type 是插件输出的人读类型（预发布），不再硬编码中文。
+        title: CertFlow ${INTERIOR_VERSION} (${INTERIOR_VERSION_TYPE})
         descriptionFromFile: release_body.md
         overlying: false
         preRelease: true
@@ -224,7 +206,8 @@
       allowFailure: true
       settings:
         mode: issue # 输出模式：`changelog`（仅变更内容）/ `release`（完整正文）/ `issue`（发布信息 + 变更内容）
-        version: ${INTERIOR_VERSION} # 当前版本，接受 `vX.Y.Z`、`vX.Y.Z-rc.N`、`-beta.N`、`-alpha.N`、`-nightly.YYYYMMDD`、`vYYYYMMDDHHmmss`；省略 `v` 时自动补齐
+        # 用插件去掉 v 前缀的 version：公告正文只需要版本号，tag 留给 Release / 附件定位。
+        version: ${INTERIOR_VERSION_NO_V} # 当前版本，接受 `vX.Y.Z`、`vX.Y.Z-rc.N`、`-beta.N`、`-alpha.N`、`-nightly.YYYYMMDD`、`vYYYYMMDDHHmmss`；省略 `v` 时自动补齐
         out_file: announcement_body.md # 正文输出文件；相对于 `workspace`，也可以使用绝对路径
         fetch_tags: true # 是否尽力执行 `git fetch --tags`；失败只告警，继续使用本地 Tag
         fetch_history: true # 是否尽力补全浅克隆历史；先尝试 `--unshallow`，失败后尝试 `--depth 1000`
@@ -257,15 +240,12 @@
         fi
 
 master:
-  # 每个事件都拆成两条并发流水线：门禁（cnb:resolve）→ 发布（cnb:await）。
   # 手动触发：通过页面自定义按钮执行（预发布看版本号后缀，页面不再有勾选框）
   web_trigger_release:
-    - *resolve_version
     - *trigger_release
 
   # API 触发：由 GitHub Actions 发布 Release 后调用 CNB Open API 触发（event=api_trigger_release）
   # 需通过 env 传入 version 变量（如 {"version":"v1.2.3"} / {"version":"v1.2.3-rc.1"} / {"version":"v1.2.4-nightly.20260101"}）。
   # 预发布标记由 version 后缀推导，env 里的 pre_release 已废弃（传了也不看，避免两套口径打架）。
   api_trigger_release:
-    - *resolve_version
     - *trigger_release
