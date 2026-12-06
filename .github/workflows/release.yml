@@ -821,7 +821,7 @@ jobs:
 
       - name: 发布发版公告
         id: announce
-        uses: dtapps/release-announce-action@v1.0.2
+        uses: dtapps/release-announce-action@v1.1.0
         with:
           mode: discussions # 发布目标：`issue` / `discussions`
           version: ${{ steps.changelog.outputs.version }} # 本次发布版本号；通常取 release-changelog 的 `version` 输出
