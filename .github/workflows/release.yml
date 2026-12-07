@@ -478,7 +478,8 @@ jobs:
           # （make fetch-scripts 同步）。脚本输出裸文件名（无 "./" 前缀）、按文件名排序，
           # 默认排除校验文件自身与 BUILD_TIME / GIT_COMMIT，生成后跑 sha256sum -c 自校验。
           # 本文件上传 artifact 时被排除，发布 job 会基于全部平台产物统一重算。
-          cd ../..
+          # 注意：本步骤前面已 cd 到 bin，这里必须回到仓库根再调脚本（脚本自己 cd 到产物目录）。
+          cd "$GITHUB_WORKSPACE"
           echo "产物列表："
           ls -lh bin/renamed
           sh scripts/ci/generate-sha256sums.sh bin/renamed
@@ -716,28 +717,25 @@ jobs:
 
       - name: 生成 SHA256SUMS
         shell: bash
-        env:
-          # 模板脚本 scripts/ci/generate-sha256sums.sh（make fetch-scripts 同步）读这些变量，
-          # 自动追加 # build_time= / # git_commit= / # channel= ... version_pkg= 注释。
-          BUILD_TIME: ${{ steps.meta.outputs.build_time }}
-          GIT_COMMIT: ${{ steps.meta.outputs.git_commit }}
         run: |
           set -euo pipefail
-          # 统一用模板脚本生成：裸文件名（无 "./" 前缀，updater 直接解析）、
-          # 按文件名排序、内置排除校验文件自身与 BUILD_TIME / GIT_COMMIT，
-          # 生成后跑 sha256sum -c 自校验（比原手写 sha256sum * 多了排序与自校验）。
-          #
-          # 预发布版本：--write-meta 按 BUILD_TIME / GIT_COMMIT 环境变量写出同名文件，
-          # 供 updater 检查更新使用（文件名与 provider 默认 gitCommitFile / buildTimeFile 对齐）；
-          # 正式版不需要这两个文件（正式版通过 tag 比对来更新）。
-          META_ARGS=''
+          # 模板脚本（make fetch-scripts 同步）分工：
+          #   generate-build-time.sh / generate-git-commit.sh 写 BUILD_TIME / GIT_COMMIT 文件；
+          #   generate-sha256sums.sh 排序生成清单 + 生成后 sha256sum -c 自校验，发布信息用 --comment 追加。
+          # 预发布版本才写 BUILD_TIME / GIT_COMMIT 文件（updater 检查更新用，文件名与
+          # provider 默认 gitCommitFile / buildTimeFile 对齐）；正式版走 tag 比对，不需要。
+          # BUILD_TIME / GIT_COMMIT 是元数据不是分发产物，用 -x 排除在清单之外。
           if [ "${PRERELEASE}" = "true" ]; then
-            META_ARGS='--write-meta'
-            echo "将生成 BUILD_TIME / GIT_COMMIT（预发布版本）"
+            echo "生成 BUILD_TIME / GIT_COMMIT（预发布版本）"
+            BUILD_TIME="${{ steps.meta.outputs.build_time }}" sh scripts/ci/generate-build-time.sh release
+            GIT_COMMIT="${{ steps.meta.outputs.git_commit }}" sh scripts/ci/generate-git-commit.sh release
           fi
           # build_time / git_commit 注释由 mirror_updater.go 使用：判定 nightly 是否真的更新，
-          # 缺了会退回 published_at，同一 commit 重打也会提示更新（sha256sum 忽略 # 行）。
-          sh scripts/ci/generate-sha256sums.sh $META_ARGS release
+          # 缺了会退回 published_at，同一 commit 重打也提示更新（sha256sum 忽略 # 行）。
+          sh scripts/ci/generate-sha256sums.sh release \
+            --comment "build_time=${{ steps.meta.outputs.build_time }}" \
+            --comment "git_commit=${{ steps.meta.outputs.git_commit }}" \
+            -x 'BUILD_TIME' -x 'GIT_COMMIT'
 
           echo "SHA256SUMS："
           cat release/SHA256SUMS
