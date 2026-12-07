@@ -474,17 +474,14 @@ jobs:
             [ -f "$f" ] && mv "$f" "CertFlow-${VERSION}-${PLATFORM}-${ARCH}.pkg.tar.zst" && mv CertFlow-*.pkg.tar.zst renamed/
           done
 
-          # 生成本平台的 SHA256 校验和
-          cd renamed
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum * > SHA256SUMS
-          else
-            shasum -a 256 * > SHA256SUMS
-          fi
+          # 生成本平台的 SHA256 校验和：统一用模板脚本 scripts/ci/generate-sha256sums.sh
+          # （make fetch-scripts 同步）。脚本输出裸文件名（无 "./" 前缀）、按文件名排序，
+          # 默认排除校验文件自身与 BUILD_TIME / GIT_COMMIT，生成后跑 sha256sum -c 自校验。
+          # 本文件上传 artifact 时被排除，发布 job 会基于全部平台产物统一重算。
+          cd ../..
           echo "产物列表："
-          ls -lh
-          echo "SHA256SUMS："
-          cat SHA256SUMS
+          ls -lh bin/renamed
+          sh scripts/ci/generate-sha256sums.sh bin/renamed
 
       - name: 上传产物
         uses: actions/upload-artifact@v7
@@ -719,42 +716,31 @@ jobs:
 
       - name: 生成 SHA256SUMS
         shell: bash
+        env:
+          # 模板脚本 scripts/ci/generate-sha256sums.sh（make fetch-scripts 同步）读这些变量，
+          # 自动追加 # build_time= / # git_commit= / # channel= ... version_pkg= 注释。
+          BUILD_TIME: ${{ steps.meta.outputs.build_time }}
+          GIT_COMMIT: ${{ steps.meta.outputs.git_commit }}
         run: |
           set -euo pipefail
-          cd release
-          # 预发布版本：生成 BUILD_TIME / GIT_COMMIT 文件，供 updater 检查更新使用；
-          # 文件名与 updater provider 默认 gitCommitFile / buildTimeFile 对齐。
+          # 统一用模板脚本生成：裸文件名（无 "./" 前缀，updater 直接解析）、
+          # 按文件名排序、内置排除校验文件自身与 BUILD_TIME / GIT_COMMIT，
+          # 生成后跑 sha256sum -c 自校验（比原手写 sha256sum * 多了排序与自校验）。
+          #
+          # 预发布版本：--write-meta 按 BUILD_TIME / GIT_COMMIT 环境变量写出同名文件，
+          # 供 updater 检查更新使用（文件名与 provider 默认 gitCommitFile / buildTimeFile 对齐）；
           # 正式版不需要这两个文件（正式版通过 tag 比对来更新）。
+          META_ARGS=''
           if [ "${PRERELEASE}" = "true" ]; then
-            printf '%s\n' "${{ steps.meta.outputs.build_time }}" > BUILD_TIME
-            printf '%s\n' "${{ steps.meta.outputs.git_commit }}" > GIT_COMMIT
-            echo "已生成 BUILD_TIME / GIT_COMMIT（预发布版本）"
+            META_ARGS='--write-meta'
+            echo "将生成 BUILD_TIME / GIT_COMMIT（预发布版本）"
           fi
-          # 用 GLOBIGNORE 排除自身及不纳入校验的文件，输出裸文件名（无 "./" 前缀），与 updater 解析匹配。
-          rm -f SHA256SUMS
-          if [ "${PRERELEASE}" = "true" ]; then
-            GLOBIGNORE='SHA256SUMS:BUILD_TIME:GIT_COMMIT'
-          else
-            GLOBIGNORE='SHA256SUMS'
-          fi
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum * > SHA256SUMS
-          else
-            shasum -a 256 * > SHA256SUMS
-          fi
-          unset GLOBIGNORE
-
-          # 追加构建元数据注释（sha256sum 忽略 # 行）：mirror_updater.go 靠这两行
-          # 判定 nightly 是否真的更新，缺了会退回 published_at，同一 commit 重打也提示更新。
-          {
-            printf '# build_time=%s\n' "${{ steps.meta.outputs.build_time }}"
-            printf '# git_commit=%s\n' "${{ steps.meta.outputs.git_commit }}"
-            # 打包版本随校验和一起发布，便于下载方核对包名里的 ~ 版本（sha256sum 忽略 # 行）。
-            printf '# channel=%s version_pkg=%s\n' "${CHANNEL}" "${VERSION_PKG}"
-          } >> SHA256SUMS
+          # build_time / git_commit 注释由 mirror_updater.go 使用：判定 nightly 是否真的更新，
+          # 缺了会退回 published_at，同一 commit 重打也会提示更新（sha256sum 忽略 # 行）。
+          sh scripts/ci/generate-sha256sums.sh $META_ARGS release
 
           echo "SHA256SUMS："
-          cat SHA256SUMS
+          cat release/SHA256SUMS
 
       - name: 生成 Release 正文
         id: changelog

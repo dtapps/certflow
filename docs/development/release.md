@@ -92,7 +92,7 @@ CNB Release 只下载并镜像 GitHub 产物，不重新构建桌面端程序；
 
 自更新只认 `updater-` 前缀的压缩包（`mirror_updater.go` 的 `AssetMatcher`），安装包不参与替换。macOS 的升级包是**整个 `.app` 的 zip**，因为要保留 Gatekeeper 签名。
 
-每个平台跑一次 `sha256sum` 生成自己的 `SHA256SUMS`，发布 job 再统一重算一份（排除 `SHA256SUMS` 自身；预发布还排除 `BUILD_TIME` / `GIT_COMMIT`）。
+`SHA256SUMS` 统一由模板脚本 `scripts/ci/generate-sha256sums.sh`（`make fetch-scripts` 同步，gitignore 不入库）生成：每个平台在自己的产物目录跑一次（上传 artifact 时排除），发布 job 再对全部产物统一重算一份。脚本输出裸文件名（无 `./` 前缀，updater 可直接解析）、按文件名排序、内置排除校验文件自身与 `BUILD_TIME` / `GIT_COMMIT`，生成后跑 `sha256sum -c` 自校验；`BUILD_TIME` / `GIT_COMMIT` / `CHANNEL` / `VERSION_PKG` 环境变量会自动写成 `# build_time=` / `# git_commit=` / `# channel= ... version_pkg=` 注释行。预发布版本加 `--write-meta` 额外写出 `BUILD_TIME` / `GIT_COMMIT` 文件（正式版不写）。
 
 预发布额外生成两个文件，供 nightly 判断「是否同一份构建」：
 
@@ -102,8 +102,8 @@ CNB Release 只下载并镜像 GitHub 产物，不重新构建桌面端程序；
 ## 5. 发布流程
 
 1. `version-gate`：独立 job（`runs-on: ubuntu-26.04`），用 `dtapps/release-version-action@main` 解析版本号并校验 Tag；失败则其余 job 全部跳过。随后 `prepare`（`needs: version-gate`）算 `app_version` / 预发布标记 / 构建时间 / 提交。
-2. `build` / `build-linux`（六路并行）：打包 → 签名 → 重命名 → 平台内 `SHA256SUMS` → 上传 artifact（保留 1 天）。
-3. `release`：下载全部 artifact → 预发布时写 `BUILD_TIME`/`GIT_COMMIT` → 统一 `SHA256SUMS`（追加 `# build_time` / `# git_commit` 注释，供更新器判定 nightly 是否真更新）→ `release-changelog.sh` 按渠道选对比基准 → `render-release-body.sh` 生成正文 → 删除同名旧 Release → `softprops/action-gh-release@v3` 用归一化 tag 发布 → nightly 发布后清理旧 Release，GitHub 只保留最近 3 个。正式版 / rc / beta / alpha 的 Tag 已存在时校验失败；正式版号不能早于已有正式版。nightly 校验允许复用同日 Tag，发布阶段删除同名旧 Release 后重建。
+2. `build` / `build-linux`（六路并行）：打包 → 签名 → 重命名 → 平台内 `SHA256SUMS`（`generate-sha256sums.sh`）→ 上传 artifact（保留 1 天）。
+3. `release`：下载全部 artifact → 统一 `SHA256SUMS`（`generate-sha256sums.sh`；预发布加 `--write-meta` 写出 `BUILD_TIME`/`GIT_COMMIT`，并自动追加 `# build_time` / `# git_commit` / `# channel=... version_pkg=...` 注释，供更新器判定 nightly 是否真更新）→ `release-changelog.sh` 按渠道选对比基准 → `render-release-body.sh` 生成正文 → 删除同名旧 Release → `softprops/action-gh-release@v3` 用归一化 tag 发布 → nightly 发布后清理旧 Release，GitHub 只保留最近 3 个。正式版 / rc / beta / alpha 的 Tag 已存在时校验失败；正式版号不能早于已有正式版。nightly 校验允许复用同日 Tag，发布阶段删除同名旧 Release 后重建。
 4. 同步 job（`needs: release`，失败只 `::warning::`，不影响 Release；只传归一化 tag，预发布由 CNB 按后缀自行判定）：
    - `sync-cnb` 用一个 `if: always()` 的「记录同步状态」步骤（`id: status`）产出 `outputs.status`，取值 `triggered`（已触发）/ `skipped`（未配置 secret，触发步骤被跳过）/ `failed`（触发失败或步骤报错）。
    - 延迟 8 秒等 CDN，POST `api.cnb.cool/.../-/build/start`，`event=api_trigger_release`，env 只带 `version`。需要 `SYNC_CNB_TOKEN`（权限 `repo-cnb-trigger:rw`）。
