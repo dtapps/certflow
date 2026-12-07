@@ -478,7 +478,8 @@ jobs:
           # （make fetch-scripts 同步）。脚本输出裸文件名（无 "./" 前缀）、按文件名排序，
           # 默认排除校验文件自身与 BUILD_TIME / GIT_COMMIT，生成后跑 sha256sum -c 自校验。
           # 本文件上传 artifact 时被排除，发布 job 会基于全部平台产物统一重算。
-          cd ../..
+          # 注意：本步骤前面已 cd 到 bin，这里必须回到仓库根再调脚本（脚本自己 cd 到产物目录）。
+          cd "$GITHUB_WORKSPACE"
           echo "产物列表："
           ls -lh bin/renamed
           sh scripts/ci/generate-sha256sums.sh bin/renamed
