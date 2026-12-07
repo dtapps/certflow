@@ -759,7 +759,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version-gate.outputs.tag }}
-          name: CertFlow ${{ needs.version-gate.outputs.tag }}${{ needs.version-gate.outputs.prerelease == 'true' && format(' ({0})', needs.version-gate.outputs.version_type) || '' }}
+          name: CertFlow ${{ needs.version-gate.outputs.tag }}${{ needs.version-gate.outputs.prerelease == 'true' && format('
+            ({0})', needs.version-gate.outputs.version_type) || '' }}
           draft: false
           # 版本号带 rc/beta/alpha/nightly 才勾选预发布，正式版不勾（不接受人工输入）
           prerelease: ${{ needs.version-gate.outputs.prerelease }}
