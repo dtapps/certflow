@@ -29,6 +29,23 @@ FRONTEND_DIR = frontend
 # 编译输出目录
 BUILD_DIR=bin
 
+# ==================== 构建配置 ====================
+
+# 构建时间(UTC)
+BUILD_TIME  ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+# 提交短哈希
+GIT_COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "")
+# GitHub API Token
+GITHUB_TOKEN ?=
+# CNB API Token
+CNB_TOKEN   ?=
+# PostHog Project ID
+POSTHOG_PROJECT_ID   ?=
+# PostHog Project token
+POSTHOG_TOKEN   ?=
+# 开发标记，true 为开发态，false 为正式构建
+DEV         ?= false
+
 # 默认目标
 help: ## 显示帮助信息
 	@echo "CertFlow 开发命令"
@@ -40,21 +57,6 @@ help: ## 显示帮助信息
 
 install: ## 安装前端依赖
 	pnpm --dir ./frontend install
-
-# -clean=true 生成前清理输出目录
-# -ts 生成 TypeScript
-# -i 使用 TS 接口
-# -names 使用名称而非 ID
-bindings: ## 生成 Wails 绑定
-	wails3 generate bindings -clean=true -ts -i
-
-icons: ## 生成图标资源
-	wails3 task common:generate:icons
-
-build-assets: ## 同步版本号/应用名到构建资源
-	wails3 task common:update:build-assets
-
-wails3-generate: bindings icons build-assets ## 生成 Wails 绑定/图标/webview/构建资源
 
 ent: ## 生成 Ent ORM 代码
 	go run -tags entc ./entc_generate.go
@@ -73,27 +75,78 @@ i18n-frontend: ## 合并前端 i18n 拆分文件
 code-generate: ent sqlc i18n ##  代码生成 ent sqlc i18n
 
 dev: i18n ## 运行 Wails 开发模式
-	wails3 dev -port 9246
+	$(WAKE_ENV) wails3 dev -port 9246
 
-# ==================== 构建打包 ====================
+# ==================== Wake + GoReleaser 打包 ====================
+# 规范：Wails3（Wake）+ GoReleaser 打包规范（goreleaser-packaging-spec-wails3）
 
-go-build: ## 快速编译（make go-build VERSION=1.0.0）
-	go build -tags production -trimpath -buildvcs=false "-ldflags=-w -s" -o bin/certflow
+APP_NAME ?= CertFlow
 
-build: ## 构建生产包（make build VERSION=1.0.0）
-	task build VERSION=$(VERSION)
+# Wake 开关：变量存在即启用，值为 0 或空字符串不会关闭。
+WAKE_ENV ?= WAILS_EXP_USE_WAKE=1
 
-package: ## 打包应用（make package VERSION=1.0.0）
-	task package VERSION=$(VERSION)
+# wails.yaml 里包含全部发布目标的 profile（向导生成的 setup 可直接用）。
+WAKE_PROFILE ?= setup
+
+# 与 wails.yaml 的 build.output 保持一致；GoReleaser 从这个目录取安装包。
+WAKE_OUTPUT ?= bin
+
+# ===== 版本变量块（原样复制，不要改）=====
+
+# 版本信息（支持外部传入）：VERSION=v1.2.3 make goreleaser-release
+# 注意：若本地存在形如 refs/tags/vX.Y.Z 的异常标签，git describe 会返回带路径前缀的
+# 版本号（如 refs/tags/v0.0.32-...），此处统一剥离该前缀，避免污染产物名。
+VERSION ?= $(shell v=$$(git describe --tags --always --dirty 2>/dev/null | sed 's|^refs/tags/||'); [ -n "$$v" ] && echo "$$v" || echo "dev")
+
+# 构建时注入的版本名：流水线在 tag 创建前构建，用 GORELEASER_CURRENT_TAG 覆盖当前 tag；
+# 本仓库的 tag 可能被 git describe 识别成 refs/tags/...，这里统一剥掉前缀。
+GORELEASER_CURRENT_TAG = $(patsubst refs/tags/%,%,$(VERSION))
+
+# RawVersion：去掉 tag 的 v 前缀，连字符原样保留。六种 tag 形态都在这里：
+#   1.2.3 / 1.2.3-rc.1 / 1.2.3-beta.1 / 1.2.3-alpha.1 / 1.2.3-nightly.20260101 / 20260101123456
+GORELEASER_RAW_VERSION = $(shell printf '%s' '$(GORELEASER_CURRENT_TAG)' | sed -E 's/^[vV]//')
+
+# 额外注入的 VERSION，取值与 GORELEASER_CURRENT_TAG 一致。
+GORELEASER_WAILS3_VERSION = $(GORELEASER_CURRENT_TAG)
+
+# 传给 goreleaser 与版本脚本的环境变量（.Env 只认真实环境变量名）。
+GORELEASER_ENV = GORELEASER_CURRENT_TAG='$(GORELEASER_CURRENT_TAG)' RAW_VERSION='$(GORELEASER_RAW_VERSION)' VERSION='$(GORELEASER_WAILS3_VERSION)' APP_NAME='$(APP_NAME)' WAKE_OUTPUT='$(WAKE_OUTPUT)'
+
+# ===== 扩展点：注入参数 =====
+# GORELEASER_EXTRA_ENV   以 KEY='value' 形式注入额外环境变量，同时作用于 goreleaser 与其 before hook。
+# GORELEASER_EXTRA_ARGS  追加到 goreleaser 命令的 CLI 参数，如 --parallelism 4、额外 --skip。
+# 注入 main 包的构建期变量：整串就是一个 -ldflags 参数，多个 -X 用空格分隔。
+# 值里不能带空格（BUILD_TIME 是 RFC3339 无空格，token / 版本号也不含）。
+BUILDINFO_PKG = main
+WAILS3_LDFLAGS ?= -X $(BUILDINFO_PKG).currentVersion=$(GORELEASER_RAW_VERSION) \
+	-X $(BUILDINFO_PKG).buildTime=$(BUILD_TIME) \
+	-X $(BUILDINFO_PKG).githubToken=$(GITHUB_TOKEN) \
+	-X $(BUILDINFO_PKG).cnbToken=$(CNB_TOKEN)
+
+GORELEASER_EXTRA_ENV ?=
+GORELEASER_EXTRA_ARGS ?=
+
+.PHONY: wake-build goreleaser-release goreleaser-snapshot
+
+# 1) 写版本到 wails.yaml 的 project.version；2) 把 WAILS3_LDFLAGS 写进 build.ldflags；
+# 3) Wake 编译并把安装包发布到 $(WAKE_OUTPUT)/<os>-<arch>/。
+wake-build:
+	$(GORELEASER_ENV) sh scripts/goreleaser/sync-wails3-version.sh
+	WAILS3_LDFLAGS='$(WAILS3_LDFLAGS)' sh scripts/goreleaser/sync-wails3-ldflags.sh
+	$(WAKE_ENV) wails3 build '$(WAKE_PROFILE)'
+
+# 快照构建（无需 tag）
+goreleaser-snapshot: wake-build
+	$(GORELEASER_ENV) $(GORELEASER_EXTRA_ENV) goreleaser release --snapshot --clean --skip=validate $(GORELEASER_EXTRA_ARGS)
+
+# 发布构建（CI 需传 GORELEASER_CURRENT_TAG 或 VERSION）
+goreleaser-release: wake-build
+	$(GORELEASER_ENV) $(GORELEASER_EXTRA_ENV) goreleaser release --clean --skip=validate $(GORELEASER_EXTRA_ARGS)
 
 build-frontend: ## 构建前端
 	pnpm --dir $(FRONTEND_DIR) build
 
 # ==================== 其他 ====================
-
-clean: ## 清理构建产物
-	rm -rf frontend/dist frontend/bindings
-	rm -f certflow bin/*
 
 setup: deps ## 一键设置项目（默认执行）
 	@echo "🎉 Project setup completed!"
@@ -380,7 +433,7 @@ junit-node: ## 前端 JUnit（Codecov Test Analytics 用）；outputFile 用绝�
 .PHONY: fetch-scripts
 fetch-scripts: ## 同步 CI 模板脚本（缺失下载，sha256 不同则更新）
 	@echo "[Scripts] 同步 CI 模板脚本..."
-	sh scripts/ci/fetch-scripts.sh --with release
+	sh scripts/ci/fetch-scripts.sh --with release,wails3
 
 .PHONY: update-fetch-scripts
 update-fetch-scripts: ## 更新 fetch-scripts.sh 自身（按 CI 平台自动选源）

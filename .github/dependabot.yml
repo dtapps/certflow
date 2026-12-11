@@ -36,15 +36,3 @@ updates:
     labels:
       - 'dependencies'
       - 'github-actions'
-
-  # Docker 镜像依赖（扫描 build/docker 下的 Dockerfile）
-  - package-ecosystem: 'docker'
-    directory: '/build/docker'
-    schedule:
-      interval: 'daily'
-    cooldown:
-      # 不启用冷却时间
-      default-days: 0
-    labels:
-      - 'dependencies'
-      - 'docker'

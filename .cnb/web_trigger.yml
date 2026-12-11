@@ -1,5 +1,5 @@
 branch:
-  - reg: ^master
+  - reg: ^main
     buttons:
       - name: 发布 Release
         description: 从 GitHub 下载 release 构建产物并发布到 CNB。当前版本：${version}。预发布看版本号后缀（1.0.0-rc.1 / -beta.1 / -alpha.1 / -nightly.20260101；也可填
@@ -16,23 +16,6 @@ branch:
             description: 请输入打包版本，如 v1.2.3；预发布版本请带 rc/beta/alpha/nightly 后缀，如 v1.2.3-rc.1、v1.2.3-nightly.20260101（填 nightly
               自动推导当天夜间构建版本）
             required: true # 是否必填
-            type: input
-            default: nightly
-
-      - name: 打包 Docker 镜像
-        description: 构建 amd64/arm64 多架构 Docker 镜像并推送到 CNB 制品库。当前版本：${version}。预发布看版本号后缀；填 nightly 自动展开为带日期的版本
-        event: web_trigger_build_docker_image
-        permissions:
-          roles:
-            - owner
-            - master
-            - developer
-        inputs:
-          version:
-            name: 打包版本
-            description: 请输入打包版本，如 v1.2.3；预发布版本请带 rc/beta/alpha/nightly 后缀，如 v1.2.3-rc.1、v1.2.3-nightly.20260101（填 nightly
-              自动推导当天夜间构建版本）
-            required: true
             type: input
             default: nightly
 

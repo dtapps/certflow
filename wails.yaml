@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=https://v3.wails.io/schemas/wails.v3.json
+version: 3
+project:
+  name: CertFlow
+  product_name: CertFlow
+  identifier: net.dtapp.certflow
+  version: 0.1.0
+  binary_name: certflow
+  company: DTApp
+  description: SSL 证书管理工具，支持证书申请、续期、过期监控等功能。
+  copyright: © 2026, liguangchun
+  comments: SSL certificate management tool with support for certificate issuance, renewal, and expiration monitoring.
+  kind: gui
+  icon: assets/appicon.png
+  # Wake 编译时自动把 git revision 注入到这个变量
+  commit_symbol: main.gitCommit
+frontend:
+  directory: frontend
+  install: [pnpm, install]
+  build: [pnpm, run, build]
+  dev: [pnpm, run, dev]
+  output: frontend/dist
+  bindings:
+    typescript: true
+    interfaces: true
+  disabled: false
+build:
+  output: bin
+  tags: [purego]
+  environment:
+    CGO_ENABLED: '0'
+darwin:
+  icon: assets/appicon.png
+linux:
+  icon: assets/appicon.png
+windows:
+  icon: assets/appicon.ico
+targets:
+  darwin/arm64:
+    environment:
+      CGO_ENABLED: '0'
+    tags: [purego]
+  windows/amd64:
+    environment:
+      CGO_ENABLED: '0'
+    tags: [purego]
+  windows/arm64:
+    environment:
+      CGO_ENABLED: '0'
+    tags: [purego]
+  darwin/amd64:
+    environment:
+      CGO_ENABLED: '0'
+    tags: [purego]
+  linux/amd64:
+    environment:
+      CGO_ENABLED: '0'
+    tags: [purego]
+  linux/arm64:
+    environment:
+      CGO_ENABLED: '0'
+    tags: [purego]
+profiles:
+  setup:
+    targets:
+      darwin/arm64:
+        formats: [dmg]
+        sign: false
+      windows/amd64:
+        formats: [nsis]
+        sign: false
+      windows/arm64:
+        formats: [nsis]
+        sign: false
+      darwin/amd64:
+        formats: [dmg]
+        sign: false
+      linux/amd64:
+        formats: [deb, rpm, archlinux]
+        sign: false
+      linux/arm64:
+        formats: [archlinux, rpm, deb]
+        sign: false

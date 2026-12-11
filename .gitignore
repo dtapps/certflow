@@ -1,32 +1,32 @@
 .env
 .task
-bin
-frontend/dist
-frontend/node_modules
-build/linux/appimage/build
-build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
-# Mobile generated (per-machine; overlays hold absolute paths)
-build/ios/xcode/overlay.json
-build/ios/xcode/gen/
-build/android/overlay.json
-build/android/gen/
-.codebuddy/
-.mimocode/
-image/systray*
-.vscode/
+.codebuddy
+.mimocode
+.vscode
 .trae
-# Dev logs (per-session notes, not committed)
-/docs/*-*-*.md
+.screenshots
+.DS_Store
+*.log
+
+**/node_modules
+
+bin
+release
+dist
+
+/docs/????-??-??.md
+/docs/wails3
 /docs/*.png
 /docs/*.jpg
 /docs/*.gif
+
 coverage.out
 coverage.html
 frontend/coverage
 coverage-go.xml
-frontend/test-results.json
-frontend/test-report.xml
 go-test-report.xml
+frontend/test-report.xml
+frontend/test-results.json
 
 # Ai
 AGENTS.md
@@ -39,3 +39,6 @@ AGENTS.md
 /scripts/ci/generate-sha256sums.sh
 /scripts/ci/generate-build-time.sh
 /scripts/ci/generate-git-commit.sh
+
+# Wails3
+.wails

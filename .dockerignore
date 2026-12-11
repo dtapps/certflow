@@ -1,12 +1,31 @@
 .git
 .github
 .cnb
-.gitlab
-frontend/node_modules
-bin
-dist
-*.log
+.env
+.task
+.codebuddy
+.mimocode
+.vscode
+.trae
+.screenshots
 .DS_Store
+*.log
+
+**/node_modules
+
+bin
+release
+dist
+
+/docs/
+
+coverage.out
+coverage.html
+frontend/coverage
+coverage-go.xml
+go-test-report.xml
+frontend/test-report.xml
+frontend/test-results.json
 
 # Ai
 AGENTS.md
@@ -19,3 +38,6 @@ AGENTS.md
 /scripts/ci/generate-sha256sums.sh
 /scripts/ci/generate-build-time.sh
 /scripts/ci/generate-git-commit.sh
+
+# Wails3
+.wails
