@@ -35,7 +35,7 @@ require (
 	go.dtapp.net/library/contrib/http_log v1.0.13
 	golang.org/x/crypto v0.60.0
 	golang.org/x/mod v0.43.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
 )
 
