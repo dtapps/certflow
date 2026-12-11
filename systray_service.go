@@ -13,7 +13,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
-//go:embed build/trayicon.png
+//go:embed assets/trayicon.png
 var systrayIcon []byte
 
 // SysTrayService 系统托盘服务

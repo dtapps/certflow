@@ -2,7 +2,7 @@
 #
 # 规则：发版公告由发布流水线自动创建；本模板用于补发或手工补一条公告。
 # 缺陷反馈与功能建议分别使用 bug-report.yml、feature-request.yml。
-# 生效条件：模板文件必须放在默认分支（master）的 .cnb/ISSUE_TEMPLATE/ 目录下，
+# 生效条件：模板文件必须放在默认分支（main）的 .cnb/ISSUE_TEMPLATE/ 目录下，
 #           否则 CNB 不会识别（同名文件超过 10 个、单个超过 256KB 也不识别）。
 #
 # 字段口径与 scripts/ci/render-release-body.sh 生成的 Release 正文保持一致
@@ -37,7 +37,7 @@ body:
         **公告内容必须与实际 Release 一致**：Release 正文由 `scripts/ci/render-release-body.sh` 生成，
         下载链接与校验方式以 Release 页为准，公告里不要另编一套。
 
-        ⚠️ **安全问题不要开公开 Issue**：按 [SECURITY.md](https://cnb.cool/dtapp/certflow/-/blob/master/SECURITY.md)
+        ⚠️ **安全问题不要开公开 Issue**：按 [SECURITY.md](https://cnb.cool/dtapp/certflow/-/blob/main/SECURITY.md)
         走私下渠道，不要在此贴真实域名、Token、私钥或利用细节。
 
   # ---------- 版本信息 ----------

@@ -1,25 +1,74 @@
-# 发布 Release（从 GitHub 下载 release 构建产物并发布到 CNB）
+# 发布 Release（CNB 本地 Wake 打包并发布）
 #
-# 版本号解析/校验用 release-version 插件完成，与 GitHub 的 release-version-action 同口径：
+# 版本号规则（实现见 docker.cnb.cool/dtapp/plugins/release-version:latest，GitHub 同插件口径）：
 #   1.2.3                    -> 正式版，Release 不勾选 prerelease
+#   v1.2.3                   -> 同上（v 前缀可有可无，统一归一成 v1.2.3）
 #   1.2.3-rc.1               -> 预发布（rc 渠道）
 #   1.2.3-beta.1             -> 预发布（beta 渠道）
 #   1.2.3-alpha.1            -> 预发布（alpha 渠道）
 #   1.2.3-nightly.20260101   -> 预发布（nightly 渠道）
-#   nightly                  -> 不是版本号本身，会自动展开成
-#                               <最近正式版 + 1 个补丁>-nightly.<UTC 构建日期>：
-#                               定时任务（每天 UTC 00:00）用它；手动执行填 nightly
-#                               同样会展开（基版本取最近正式版，日期取执行当天的 UTC 日期）。
+#   nightly                  -> 手动或 API 触发时可填 nightly，自动推导成
+#                               <最近正式版 + 1 个补丁>-nightly.<UTC 构建日期>，
 #                               例如最近正式版 v0.2.7 → tag v0.2.8-nightly.20261114。
-#                               每天一个 tag，GitHub 上只保留最近 3 个 nightly Release。
+#                               每天一个 tag，只保留最近 3 个 nightly Release。
 #
-# 「是不是预发布」只看版本号后缀，不再接受页面上的 pre_release 勾选：
-# 布尔输入会和版本号打架（此前 UI 勾了预发布但版本号是 1.0.0，就会发出一个
-# prerelease=true 却挂着正式版本号的 Release）。
-# CERTFLOW_GITHUB_TOKEN 去 envs 里配置环境变量
+# 构建方式与 GitHub 侧（.github/workflows/release.yml）同口径：在统一镜像
+# docker.cnb.cool/dtapp/golang/wails3:latest（自带 go / pnpm / node / wails3 / task / nsis）里
+# 用 Wake（WAILS_EXP_USE_WAKE=1 WAILS_PUREGO=1 wails3 build setup）交叉打包全部 6 个桌面目标
+# （darwin / windows / linux × arm64 / amd64，purego 纯 Go 无 CGO，SQLite 默认 modernc）。
+# 签名暂未接入（wails.yaml profiles.setup 各 target sign: false），后续再补。
+# 版本号由上游传入（api_trigger_release 的 env 字段 / web_trigger 的表单），
+# 先由「版本门禁」pipeline 用 release-version 插件解析并校验 Tag，通过后再打包发布。
+# 是否预发布由版本号后缀决定（v1.2.3-rc.1 / -beta.1 / -alpha.1 / -nightly.20260101 为预发布），不接受手工勾选。
 #
-# 版本号解析/校验与发布在同一条流水线里：插件 exports 直接成为后续 stage 的 INTERIOR_* 变量。
-# 任一门禁 stage 失败，后面的下载/建 Release/上传附件阶段都不会执行。
+# 版本门禁单独成 pipeline：与发布 pipeline 并发启动，但发布 pipeline 的第一个 stage
+# 用 cnb:await 等待它。cnb:resolve / cnb:await 按 key 配对，只能放在 stages 中
+# （不能放 endStages / failStages）；门禁失败时不会 resolve，await 会被死锁检测终止。
+.version_gate: &version_gate
+  name: 版本号门禁
+  runner:
+    tags: cnb:arch:amd64 # 指定 Runner 必须有这个标签
+  stages:
+    - name: 解析版本号
+      image: docker.cnb.cool/dtapp/plugins/release-version:latest
+      settings:
+        mode: parse
+        version: ${version}
+        default_nightly: true # 仅影响空版本：为 true 时空版本等价于显式传 version: nightly；版本号非空时原样解析，不受该开关影响
+        # 手动填 nightly 时要按最近正式版推导基版本，需要完整 tag 列表。
+        fetch_tags: true
+        nightly_fallback: zero
+      exports:
+        tag: RESOLVED_TAG
+        version: RESOLVED_VERSION
+        prerelease: RESOLVED_PRERELEASE
+        version_type: RESOLVED_VERSION_TYPE
+        channel: RESOLVED_CHANNEL
+        version_base: RESOLVED_VERSION_BASE
+        version_pkg: RESOLVED_VERSION_PKG
+
+    - name: 校验版本号与 Tag
+      image: docker.cnb.cool/dtapp/plugins/release-version:latest
+      settings:
+        mode: validate
+        version: ${RESOLVED_TAG}
+        fetch_tags: true
+        # nightly 同一天重跑允许复用同名 Tag（发布阶段会先删旧 Release/Tag 再重建）。
+        allow_existing_nightly: true
+
+    - name: 门禁通过，通知发布流水线
+      type: cnb:resolve
+      options:
+        key: certflow-release-version-gate
+        data:
+          tag: ${RESOLVED_TAG}
+          version: ${RESOLVED_VERSION}
+          prerelease: ${RESOLVED_PRERELEASE}
+          version_type: ${RESOLVED_VERSION_TYPE}
+          channel: ${RESOLVED_CHANNEL}
+          version_base: ${RESOLVED_VERSION_BASE}
+          version_pkg: ${RESOLVED_VERSION_PKG}
+
 .trigger_release: &trigger_release
   name: 发布
   runner:
@@ -35,38 +84,29 @@
       - ./scripts/ci:copy-on-write # 模板脚本缓存；卷会整体挂载该目录，同步前需先还原跟踪文件
   # 导入外部环境变量/配置。多文件必须用 YAML 数组（逗号分隔字符串不生效）；
   # 同名变量后面的覆盖前面的，故项目专属的 certflow.yml 放在通用 github.yml 之后。
+  # npc.yml 提供 NPC_ENABLED（NPC 功能总开关）：关闭后本工作流不发 @ 发版日志助手
+  # 的公告评论，即不触发 NPC（见「生成发版公告正文」/「发布发版公告」stage 的 if）。
   imports:
     - https://cnb.cool/dtapp/envs/-/blob/main/github.yml
     - https://cnb.cool/dtapp/envs/-/blob/main/certflow.yml
+    - https://cnb.cool/dtapp/envs/-/blob/main/npc.yml
   env:
     GIT_SHIM_SAFE_DIRECTORY: 'true'
   stages:
-    # 版本插件的 7 个输出直接导出为 INTERIOR_*，后续所有 stage 直接消费。
-    - name: 解析版本号
-      image: docker.cnb.cool/dtapp/plugins/release-version:latest
-      settings:
-        mode: parse
-        version: ${version}
-        default_nightly: true # 仅影响空版本：为 true 时空版本等价于显式传 version: nightly；版本号非空时原样解析，不受该开关影响
-        # 手动填 nightly 时要按最近正式版推导基版本，需要完整 tag 列表。
-        fetch_tags: true
+    # 等版本门禁通过，并接收解析后的版本号与预发布标记。
+    - name: 等待版本门禁
+      type: cnb:await
+      options:
+        key: certflow-release-version-gate
       exports:
+        # INTERIOR_VERSION 历史上就是归一化后的 tag，保持这个名字不改下游引用。
         tag: INTERIOR_VERSION
-        version: INTERIOR_VERSION_NO_V
-        prerelease: INTERIOR_PRERELEASE
+        version: INTERIOR_VERSION_NUMBER
+        prerelease: PRE_RELEASE
         version_type: INTERIOR_VERSION_TYPE
         channel: INTERIOR_CHANNEL
         version_base: INTERIOR_VERSION_BASE
         version_pkg: INTERIOR_VERSION_PKG
-
-    - name: 校验版本号与 Tag
-      image: docker.cnb.cool/dtapp/plugins/release-version:latest
-      settings:
-        mode: validate
-        version: ${INTERIOR_VERSION}
-        fetch_tags: true
-        # nightly 同一天重跑允许复用同名 Tag（发布阶段会先删旧 Release/Tag 再重建）。
-        allow_existing_nightly: true
 
     - name: 同步脚本
       script: |
@@ -74,113 +114,64 @@
         git checkout -- scripts/ci
         make fetch-scripts
 
-    - name: 从 GitHub Release 下载构建产物
+    # 打包全部交给 Makefile 的两个目标：
+    #   wake-build  -> scripts/goreleaser/sync-wails3-version.sh 把 tag 去掉 v 后写入 wails.yaml 的
+    #                  project.version，再 WAILS_EXP_USE_WAKE=1 wails3 build setup 交叉产出全部目标；
+    #   goreleaser  -> 清空并重建 release/，把 bin/<os>-<arch>/ 下的安装包按契约名复制为
+    #                  release/CertFlow-<RawVersion>-<os>-<arch>.<ext>，并生成 dist/SHA256SUMS。
+    # 前端依赖安装与构建由 wails.yaml 的 frontend 配置（pnpm install / pnpm run build）驱动。
+    - name: Wake 打包并复制到 release/
       script: |
-        TAG="${INTERIOR_VERSION}"
-        GITHUB_API="https://api.github.com/repos/dtapps/certflow"
-        DOWNLOAD_DIR="dist"
-        mkdir -p "${DOWNLOAD_DIR}"
+        make goreleaser-release VERSION="${INTERIOR_VERSION}"
 
-        # 带重试的 curl（最多 3 次，间隔 5 秒）
-        curl_retry() {
-          local max=3 i=1
-          while [ $i -le $max ]; do
-            if output=$("$@" 2>&1); then
-              printf '%s\n' "$output"
-              return 0
-            fi
-            echo "  ⚠ 第 ${i}/${max} 次失败，5 秒后重试..."
-            sleep 5
-            i=$((i + 1))
-          done
-          echo "  ✗ 重试 ${max} 次后仍然失败"
-          printf '%s\n' "$output"
-          return 1
-        }
-
-        HTTP_CODE=$(curl_retry curl -s -o /dev/null -w "%{http_code}" \
-          -H "Authorization: token ${CERTFLOW_GITHUB_TOKEN}" \
-          "${GITHUB_API}/releases/tags/${TAG}")
-
-        if [ "$HTTP_CODE" != "200" ]; then
-          echo "错误：GitHub 上未找到 ${TAG} 的 Release（HTTP ${HTTP_CODE}）"
-          exit 1
-        fi
-        echo "✓ 找到 GitHub Release: ${TAG}"
-
-        RELEASE_INFO=$(curl_retry curl -s \
-          -H "Authorization: token ${CERTFLOW_GITHUB_TOKEN}" \
-          "${GITHUB_API}/releases/tags/${TAG}")
-        ASSET_COUNT=$(printf '%s\n' "$RELEASE_INFO" | jq '.assets | length')
-        echo "共 ${ASSET_COUNT} 个附件"
-
-        # 保存 Release 信息，供后续替换下载链接生成发布内容使用
-        printf '%s\n' "$RELEASE_INFO" > release_info.json
-
-        if [ "$ASSET_COUNT" = "0" ]; then
-          echo "错误：Release 没有附件，请先在 GitHub Actions 完成构建"
-          exit 1
-        fi
-
-        for i in $(seq 0 $((ASSET_COUNT - 1))); do
-          ASSET_NAME=$(printf '%s\n' "$RELEASE_INFO" | jq -r ".assets[$i].name")
-          ASSET_URL=$(printf '%s\n' "$RELEASE_INFO" | jq -r ".assets[$i].browser_download_url")
-          echo "下载 ${ASSET_NAME}..."
-          curl_retry curl -sL \
-            -H "Authorization: token ${CERTFLOW_GITHUB_TOKEN}" \
-            -o "${DOWNLOAD_DIR}/${ASSET_NAME}" "${ASSET_URL}"
-          echo "  ✓ 完成"
-        done
-
-        echo ""
-        echo "下载完成："
-        ls -lh "${DOWNLOAD_DIR}/"
+    - name: 生成 SHA256SUMS
+      script: |
+        set -eu
+        sh scripts/ci/generate-sha256sums.sh release
+        echo "产物列表："
+        ls -lh release/
+        echo "SHA256SUMS："
+        cat release/SHA256SUMS
 
     - name: 生成 Release 正文
       image: docker.cnb.cool/dtapp/plugins/release-changelog:latest
       settings:
         mode: release
         version: ${INTERIOR_VERSION}
-        artifact_dir: dist
+        artifact_dir: release
         artifact_layout: single
         out_file: release_body.md
         fetch_tags: true
         fetch_history: true
 
-    # https://docs.cnb.cool/zh/build/internal-steps.html#git-release
-    # 按版本号后缀拆成两个 git:release（stage 级 if 分流，不满足条件的直接跳过）：
-    # - 无后缀（如 v1.2.3）-> 正式版：preRelease=false、latest=true；
-    # - 带后缀（rc/beta/alpha/nightly，如 v1.2.3-rc.1）-> 预发布：preRelease=true、latest=false，
-    #   预发布不抢占「最新版本」标记，避免 rc/nightly 把正式版的 latest 顶掉。
-    # 布尔值都是静态字面量、不走变量插值（插值产出字符串 "false"，在 Boolean 位置会被当真值）。
-    # overlying=false：先删后建，重复发布同一版本时旧 Release（含附件）先清掉再重建。
-    # 标题统一带项目名前缀（与 GitHub 的 .github/workflows/release.yml 同口径，改名字两边一起改）。
-    - name: 发布正式版 Release
-      type: git:release
-      # 渠道判断改用插件的 prerelease / channel，不再用 tag 的 *-* 正则猜。
+    # 正式版：版本号无后缀（v1.2.3）才执行，标记为最新版本
+    # https://docs.cnb.cool/zh/build/internal-steps/git/release
+    - name: 创建 Release（正式版）
+      # 直接用插件的 prerelease，不再从 tag 里猜 '-' 后缀（v1.2.3-hotfix 属于 stable）。
       if: |
-        [ "${INTERIOR_PRERELEASE}" = "false" ] || exit 1
-        [ "${INTERIOR_CHANNEL}" = "stable" ] || exit 1
+        test "${PRE_RELEASE}" = "false"
+      type: git:release
       options:
         tag: ${INTERIOR_VERSION}
-        title: CertFlow ${INTERIOR_VERSION}
+        title: 'CertFlow ${INTERIOR_VERSION}'
         descriptionFromFile: release_body.md
-        overlying: false
         preRelease: false
         latest: true
+        overlying: false
 
-    - name: 发布预发布 Release
-      type: git:release
+    # 预发布：版本号带后缀（v1.2.3-rc.1 / -beta.1 / -alpha.1 / -nightly.20260101）才执行
+    # https://docs.cnb.cool/zh/build/internal-steps/git/release
+    - name: 创建 Release（预发布）
       if: |
-        [ "${INTERIOR_PRERELEASE}" = "true" ] || exit 1
+        test "${PRE_RELEASE}" = "true"
+      type: git:release
       options:
         tag: ${INTERIOR_VERSION}
-        # version_type 是插件输出的人读类型（预发布），不再硬编码中文。
-        title: CertFlow ${INTERIOR_VERSION} (${INTERIOR_VERSION_TYPE})
+        title: 'CertFlow ${INTERIOR_VERSION} (${INTERIOR_VERSION_TYPE})'
         descriptionFromFile: release_body.md
-        overlying: false
         preRelease: true
         latest: false
+        overlying: false
 
     # https://docs.cnb.cool/zh/plugin/public/cnbcool/attachments.html
     - name: 上传 Release 附件
@@ -189,25 +180,38 @@
         type: UPLOAD
         tag: ${INTERIOR_VERSION}
         attachments:
-          - 'dist/*'
+          - 'release/*'
       exports:
         FILES: FILES
 
     - name: 输出 Release 附件
       script: echo $FILES
 
-    # 发布成功后，用官方 release-changelog（issue 模式）+ release-announce 插件
-    # 把更新内容发布成「发版公告」Issue：正文为发布信息 + 变更内容。
+    # 发布成功后，用官方插件把更新内容发布成「发版公告」Issue。
     #
-    # 为什么失败不阻断：这一步跑在 Release 与附件都上传完之后，发布已经完成；
-    # 这里红掉只会被 GitHub 侧 sync-cnb 记成「同步失败」，反而误导。所以 allowFailure。
+    # 正文由 release-changelog 插件的 issue 模式生成（发布信息 + 变更内容），
+    # 公告由 release-announce 插件按标题幂等创建或更新（已存在的同标题公告会被更新，
+    # 不会重复创建）；comment=true 会在公告下追加一条 @ 发版日志助手 的评论，
+    # 把「整理一份用户友好的更新日志」交给仓库 NPC。
+    # nightly 每天一个 tag：靠 skip_versions 跳过（正常退出不报错），不刷 Issue 列表。
+    # 失败不阻断（allowFailure）：这一步跑在 Release 与附件都上传完之后，红掉不影响发布结果。
     - name: 生成发版公告正文
       image: docker.cnb.cool/dtapp/plugins/release-changelog:latest
       allowFailure: true
+      # NPC 总开关（envs/npc.yml 的 NPC_ENABLED）：关闭时整条公告链都不跑，
+      # 避免留下没有 NPC 回帖的孤儿公告。nightly 由 channel 判断 + skip_versions 双重跳过。
+      # 渠道判断：nightly 不刷公告列表，插件的 skip_versions 作为兜底再拦一道。
+      if: |
+        case "${INTERIOR_CHANNEL}" in
+          nightly) exit 1 ;;
+        esac
+        case "$(printf '%s' "${NPC_ENABLED:-true}" | tr '[:upper:]' '[:lower:]')" in
+          1 | true | yes | on) exit 0 ;;
+          *) exit 1 ;;
+        esac
       settings:
         mode: issue # 输出模式：`changelog`（仅变更内容）/ `release`（完整正文）/ `issue`（发布信息 + 变更内容）
-        # 用插件去掉 v 前缀的 version：公告正文只需要版本号，tag 留给 Release / 附件定位。
-        version: ${INTERIOR_VERSION_NO_V} # 当前版本，接受 `vX.Y.Z`、`vX.Y.Z-rc.N`、`-beta.N`、`-alpha.N`、`-nightly.YYYYMMDD`、`vYYYYMMDDHHmmss`；省略 `v` 时自动补齐
+        version: ${INTERIOR_VERSION} # 当前版本，接受 `vX.Y.Z`、`vX.Y.Z-rc.N`、`-beta.N`、`-alpha.N`、`-nightly.YYYYMMDD`、`vYYYYMMDDHHmmss`；省略 `v` 时自动补齐
         out_file: announcement_body.md # 正文输出文件；相对于 `workspace`，也可以使用绝对路径
         fetch_tags: true # 是否尽力执行 `git fetch --tags`；失败只告警，继续使用本地 Tag
         fetch_history: true # 是否尽力补全浅克隆历史；先尝试 `--unshallow`，失败后尝试 `--depth 1000`
@@ -215,10 +219,19 @@
         body_file: ANNOUNCEMENT_BODY_FILE # 正文文件的绝对路径
         previous_tag: ANNOUNCEMENT_PREVIOUS_TAG # 变更内容的开始版本（选中的基准 Tag）；首次发布时为空
 
-    # 按标题幂等创建或更新公告；comment=true 会在公告下追加 @ 发版日志助手 的评论。
     - name: 发布发版公告
       image: docker.cnb.cool/dtapp/plugins/release-announce:latest
       allowFailure: true
+      # 同上：NPC 关闭时不发公告（评论无人响应，公告就成了孤儿帖）
+      # 渠道判断：nightly 不刷公告列表，插件的 skip_versions 作为兜底再拦一道。
+      if: |
+        case "${INTERIOR_CHANNEL}" in
+          nightly) exit 1 ;;
+        esac
+        case "$(printf '%s' "${NPC_ENABLED:-true}" | tr '[:upper:]' '[:lower:]')" in
+          1 | true | yes | on) exit 0 ;;
+          *) exit 1 ;;
+        esac
       settings:
         version: ${INTERIOR_VERSION} # 发布版本号；通常取 release-changelog 的 `version` 输出
         previous_tag: ${ANNOUNCEMENT_PREVIOUS_TAG} # 上一个对比 tag；通常取 release-changelog 的 `previous_tag` 输出
@@ -233,19 +246,24 @@
 
     - name: 输出公告结果
       script: |
-        if [ "${ANNOUNCEMENT_COMMENT_STATUS:-}" = "skipped" ] && [ -z "${ANNOUNCEMENT_ISSUE_NUMBER:-}" ]; then
+        if [ "${INTERIOR_CHANNEL}" = "nightly" ]; then
+          echo "渠道 nightly，跳过发版公告"
+        elif [ "${ANNOUNCEMENT_COMMENT_STATUS:-}" = "skipped" ] && [ -z "${ANNOUNCEMENT_ISSUE_NUMBER:-}" ]; then
           echo "版本命中 skip_versions，跳过发版公告"
         else
           echo "公告 Issue: #${ANNOUNCEMENT_ISSUE_NUMBER:-}（${ANNOUNCEMENT_ISSUE_ACTION:-}），评论：${ANNOUNCEMENT_COMMENT_STATUS:-}"
         fi
 
-master:
-  # 手动触发：通过页面自定义按钮执行（预发布看版本号后缀，页面不再有勾选框）
+main:
+  # 手动触发：通过页面自定义按钮执行（按钮定义见 .cnb/web_trigger.yml）
+  # 只需填版本号；是否预发布由版本号后缀决定（v1.2.3-rc.1 / v1.2.3-nightly.20260101 → 预发布），没有开关
   web_trigger_release:
+    - *version_gate
     - *trigger_release
 
-  # API 触发：由 GitHub Actions 发布 Release 后调用 CNB Open API 触发（event=api_trigger_release）
-  # 需通过 env 传入 version 变量（如 {"version":"v1.2.3"} / {"version":"v1.2.3-rc.1"} / {"version":"v1.2.4-nightly.20260101"}）。
-  # 预发布标记由 version 后缀推导，env 里的 pre_release 已废弃（传了也不看，避免两套口径打架）。
+  # API 触发：由外部调用 CNB Open API 触发（event=api_trigger_release）
+  # 只需通过 env 传入 version 变量（如 {"version":"v1.2.3"}）
+  # 不需要 pre_release：判定与 GitHub 同口径，只看版本号后缀（传了也只会打一行提示）
   api_trigger_release:
+    - *version_gate
     - *trigger_release
