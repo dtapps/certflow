@@ -26,10 +26,10 @@ require (
 	github.com/pquerna/otp v1.5.0
 	github.com/spf13/viper v1.21.0
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/cdn v1.3.173
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.228
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.230
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.226
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.230
 	github.com/volcengine/volc-sdk-golang v1.0.261
 	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261205
 	go.dtapp.net/library/contrib/http_log v1.0.13
