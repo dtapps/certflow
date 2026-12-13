@@ -5,6 +5,7 @@ go 1.27.5
 ignore ./frontend
 
 require (
+	cnb.cool/cnb/sdk/go-cnb v1.29.15
 	entgo.io/ent v0.14.6
 	github.com/alibabacloud-go/cas-20200407/v3 v3.0.4
 	github.com/alibabacloud-go/cdn-20180510/v5 v5.2.2
@@ -19,6 +20,7 @@ require (
 	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/golang-jwt/jwt/v5 v5.4.0
+	github.com/google/go-github/v93 v93.0.0
 	github.com/google/uuid v1.6.0
 	github.com/huaweicloud/huaweicloud-sdk-go-v3 v0.1.227
 	github.com/mattn/go-sqlite3 v1.14.54

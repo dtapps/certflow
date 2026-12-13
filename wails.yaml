@@ -4,7 +4,7 @@ project:
   name: CertFlow
   product_name: CertFlow
   identifier: net.dtapp.certflow
-  binary_name: certflow
+  binary_name: CertFlow
   company: DTApp
   description: SSL 证书管理工具，支持证书申请、续期、过期监控等功能。
   copyright: © 2026, liguangchun

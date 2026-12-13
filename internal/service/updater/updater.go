@@ -3,7 +3,6 @@ package updater
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,9 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"cnb.cool/cnb/sdk/go-cnb/cnb"
+	"cnb.cool/cnb/sdk/go-cnb/cnb/types/api"
 	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/logging"
+	ghSDK "github.com/google/go-github/v93/github"
 	wailsUpdater "github.com/wailsapp/wails/v3/pkg/updater"
 	wailsGithub "github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 	"golang.org/x/mod/semver"
@@ -29,9 +31,8 @@ const (
 	// 占位符：{tag} {file}
 	cnbDownloadTpl = "https://cnb.cool/dtapp/certflow/-/releases/download/{tag}/{file}"
 
-	// cnbAPIBase：CNB OpenAPI 基地址（鉴权后按 tag 拉 release 元数据）。
-	// 匿名访问返回 401，必须带 CNB Token（Authorization: Bearer）。仓库固定 dtapp/certflow。
-	cnbAPIBase = "https://api.cnb.cool"
+	// cnbRepo：CNB 上的仓库路径（SDK 接口以 repo 参数传入）。
+	cnbRepo = "dtapp/certflow"
 
 	// dlStatsGitHubProxy：GitHub 下载中转前缀（自建 dl-stats 服务）。
 	// 规则：原始下载链接原样拼接其后（中间一个斜杠），GET 会被计数并跳转源站；
@@ -51,19 +52,17 @@ const (
 // mirrorProvider 包装 wailsGithub.Provider，并按构建来源选择 GitHub 或 CNB。
 type mirrorProvider struct {
 	*wailsGithub.Provider
-	checkClient *http.Client
-	client      *http.Client
-	cnbToken    string
+	client    *http.Client
+	cnbToken  string
+	ghClient  *ghSDK.Client
+	cnbClient *cnb.Client
 
 	// prerelease 控制是否提供 nightly 预发布更新（对应设置项 Prerelease）。
 	prerelease bool
-	// repo / baseURL / githubToken 用于直接列出 Release 拉取 nightly 元数据，
-	// 绕过 github provider 内置的 semver「IsNewer」门槛。
+	// repo 用于拼出 GitHub 资产下载地址；nightly 元数据改由 go-github SDK 拉取。
 	// nightly 是合法 semver（v1.2.4-nightly.20260101），但每天一个新 tag，
 	// 需要按 `-nightly.` 片段从列表里挑，而不是按固定 tag 取。
-	repo        string
-	baseURL     string
-	githubToken string
+	repo string
 	// assetMatcher 复用 github provider 的平台匹配逻辑。
 	assetMatcher wailsGithub.AssetMatcher
 	// installedBuildTime 为本机已安装二进制的构建时间（ldflags 注入）。
@@ -88,23 +87,41 @@ func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http
 	if err != nil {
 		return nil, err
 	}
-	base := strings.TrimRight(cfg.BaseURL, "/")
-	if base == "" {
-		base = "https://api.github.com"
-	}
 	matcher := cfg.AssetMatcher
 	if matcher == nil {
 		matcher = wailsGithub.DefaultAssetMatcher
 	}
+
+	// GitHub API 走官方 SDK（go-github）。SDK 会就地改写传入 http.Client 的 Transport
+	// 以注入鉴权头，这里复制一份客户端，避免污染共用的检测客户端。
+	ghHTTP := *checkClient
+	ghOpts := []ghSDK.ClientOptionsFunc{ghSDK.WithHTTPClient(&ghHTTP)}
+	if base := strings.TrimRight(cfg.BaseURL, "/"); base != "" {
+		ghOpts = append(ghOpts, ghSDK.WithURLs(&base, nil))
+	}
+	if token := strings.TrimSpace(cfg.Token); token != "" {
+		ghOpts = append(ghOpts, ghSDK.WithAuthToken(token))
+	}
+	ghClient, err := ghSDK.NewClient(ghOpts...)
+	if err != nil {
+		return nil, err
+	}
+
+	// CNB API 走官方 SDK（go-cnb），未注入 Token 时保持匿名客户端，由 Check 提前拦截。
+	cnbHTTP := *checkClient
+	cnbClient := cnb.NewClient(&cnbHTTP)
+	if token := strings.TrimSpace(cnbToken); token != "" {
+		cnbClient = cnbClient.WithAuthToken(token)
+	}
+
 	return &mirrorProvider{
 		Provider:           gh,
-		checkClient:        checkClient,
 		client:             downloadClient,
 		cnbToken:           strings.TrimSpace(cnbToken),
+		ghClient:           ghClient,
+		cnbClient:          cnbClient,
 		prerelease:         cfg.Prerelease,
 		repo:               cfg.Repository,
-		baseURL:            base,
-		githubToken:        cfg.Token,
 		assetMatcher:       matcher,
 		installedBuildTime: installedBuildTime,
 		installedGitCommit: installedGitCommit,
@@ -209,22 +226,21 @@ func setReleaseSource(rel *wailsUpdater.Release, source string) {
 // Check 按构建来源（RepoSource）选定的更新源检测版本，不跨源回退。
 func (m *mirrorProvider) Check(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
 	source := m.selectedSource()
-	token := m.cnbToken
-	if source == "cnb" && token == "" {
+	if source == "cnb" && m.cnbToken == "" {
 		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_token_required"))
 	}
 
 	var rel *wailsUpdater.Release
 	var err error
 	if m.prerelease {
-		rel, err = m.checkNightly(ctx, req, source, token)
+		rel, err = m.checkNightly(ctx, req, source)
 		if err != nil {
 			logging.Warn("%s", i18n.T("log.updater_nightly_failed", "Error", err))
 		}
 	}
 	if rel == nil {
 		if source == "cnb" {
-			rel, err = m.checkStableCNB(ctx, req, token)
+			rel, err = m.checkStableCNB(ctx, req)
 		} else {
 			rel, err = m.Provider.Check(ctx, req)
 		}
@@ -237,76 +253,77 @@ func (m *mirrorProvider) Check(ctx context.Context, req wailsUpdater.CheckReques
 }
 
 // checkNightly 仅在构建来源选定的源中检测 nightly。
-func (m *mirrorProvider) checkNightly(ctx context.Context, req wailsUpdater.CheckRequest, source, token string) (*wailsUpdater.Release, error) {
+func (m *mirrorProvider) checkNightly(ctx context.Context, req wailsUpdater.CheckRequest, source string) (*wailsUpdater.Release, error) {
 	if source == "cnb" {
-		return m.checkNightlyCNB(ctx, req, token)
+		return m.checkNightlyCNB(ctx, req)
 	}
 	return m.checkNightlyGitHub(ctx, req)
 }
 
-// checkNightlyGitHub 列出最近的 GitHub Release，挑出最新的 nightly 预发布。
+// checkNightlyGitHub 通过 go-github SDK 列出最近的 Release，挑出最新的 nightly 预发布。
 // nightly 每天一个新 tag（如 v1.2.4-nightly.20260101），没有固定 tag 可取，
-// 因此走 /releases 列表并按 `-nightly.` 片段筛选。
+// 因此走 releases 列表并按 `-nightly.` 片段筛选。
 // 仅在 Prerelease=true 时调用。无可用 nightly 返回 (nil, nil)；网络错误返回 err。
 func (m *mirrorProvider) checkNightlyGitHub(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
-	u := m.baseURL + "/repos/" + m.repo + "/releases?per_page=30"
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Accept", "application/vnd.github+json")
-	httpReq.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if m.githubToken != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+m.githubToken)
-	}
-
-	resp, err := m.checkClient.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-		// 继续解析
-	case http.StatusNotFound:
-		// 尚无 nightly 预发布，回退稳定版。
+	owner, repo, ok := splitRepo(m.repo)
+	if !ok {
 		return nil, nil
-	default:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("%s", i18n.T("log.updater_github_api_error", "Status", resp.StatusCode, "Body", string(body)))
 	}
 
-	var rels []ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("log.updater_github_decode_error"), err)
+	rels, resp, err := m.ghClient.Repositories.ListReleases(ctx, owner, repo, &ghSDK.ListOptions{PerPage: 30})
+	if err != nil {
+		status := 0
+		if resp != nil && resp.Response != nil {
+			status = resp.StatusCode
+		}
+		// 尚无 nightly 预发布，回退稳定版。
+		if status == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_github_api_error", "Status", status, "Body", err.Error()))
 	}
 
 	rel, ok := pickNewestNightlyGitHub(rels)
 	if !ok {
 		return nil, nil
 	}
-	return m.buildNightlyRelease(ctx, req, rel.TagName, rel.Name, rel.Body, rel.HTMLURL, rel.Draft, rel.PublishedAt, asReleaseAssetsLocal(rel.Assets), nil, "github")
+	return m.buildNightlyRelease(ctx, req, rel.GetTagName(), rel.GetName(), rel.GetBody(), rel.GetHTMLURL(), rel.GetDraft(), releasePublishedAt(rel), asReleaseAssetsGitHub(rel.Assets), nil, "github")
+}
+
+// splitRepo 拆分 "owner/repo" 形式的仓库路径（go-github 接口需要分开传入）。
+func splitRepo(full string) (string, string, bool) {
+	owner, repo, ok := strings.Cut(full, "/")
+	if !ok || owner == "" || repo == "" {
+		return "", "", false
+	}
+	return owner, repo, true
+}
+
+// releasePublishedAt 取 Release 发布时间（SDK 中为可空字段）。
+func releasePublishedAt(rel *ghSDK.RepositoryRelease) time.Time {
+	if rel == nil || rel.PublishedAt == nil {
+		return time.Time{}
+	}
+	return rel.PublishedAt.Time
 }
 
 // pickNewestNightlyGitHub 返回列表中最新的非草稿 nightly。
-// GitHub 的 /releases 列表按发布时间倒序，遇到第一个匹配项即最新。
-func pickNewestNightlyGitHub(rels []ghRelease) (ghRelease, bool) {
+// GitHub 的 releases 列表按发布时间倒序，遇到第一个匹配项即最新。
+func pickNewestNightlyGitHub(rels []*ghSDK.RepositoryRelease) (*ghSDK.RepositoryRelease, bool) {
 	for _, rel := range rels {
-		if rel.Draft {
+		if rel == nil || rel.GetDraft() {
 			continue
 		}
-		if isNightlyTag(rel.TagName) {
+		if isNightlyTag(rel.GetTagName()) {
 			return rel, true
 		}
 	}
-	return ghRelease{}, false
+	return nil, false
 }
 
-// checkNightlyCNB 通过 CNB 鉴权 API 列出 Release，挑出最新的 nightly 预发布。
-func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req wailsUpdater.CheckRequest, token string) (*wailsUpdater.Release, error) {
-	rels, err := m.fetchCNBReleases(ctx, token)
+// checkNightlyCNB 通过 go-cnb SDK 列出 Release，挑出最新的 nightly 预发布。
+func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
+	rels, err := m.fetchCNBReleases(ctx)
 	if errors.Is(err, errCNBUnauthorized) {
 		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unauthorized"))
 		return nil, nil
@@ -330,40 +347,75 @@ func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req wailsUpdater.C
 
 var errCNBUnauthorized = errors.New("cnb unauthorized")
 
-func (m *mirrorProvider) fetchCNBReleases(ctx context.Context, token string) ([]cnbRelease, error) {
-	u := cnbAPIBase + "/dtapp/certflow/-/releases?page=1&page_size=30"
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+// fetchCNBReleases 通过 go-cnb SDK 拉取 CNB Release 列表（固定第一页 30 条）。
+func (m *mirrorProvider) fetchCNBReleases(ctx context.Context) ([]cnbRelease, error) {
+	rels, resp, err := m.cnbClient.Releases.ListReleases(ctx, cnbRepo, &cnb.ListReleasesOptions{Page: 1, PageSize: 30})
 	if err != nil {
-		return nil, err
+		status := 0
+		if resp != nil && resp.Response != nil {
+			status = resp.StatusCode
+		}
+		switch status {
+		case http.StatusNotFound:
+			return nil, nil
+		case http.StatusUnauthorized:
+			return nil, errCNBUnauthorized
+		}
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_cnb_api_error", "Status", status, "Body", err.Error()))
 	}
-	httpReq.Header.Set("Accept", "application/vnd.cnb.api+json")
-	httpReq.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := m.checkClient.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return nil, nil
-	case http.StatusUnauthorized:
-		return nil, errCNBUnauthorized
-	default:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("%s", i18n.T("log.updater_cnb_api_error", "Status", resp.StatusCode, "Body", string(body)))
-	}
-
-	var raw json.RawMessage
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("log.updater_cnb_decode_error"), err)
-	}
-	return decodeCNBReleaseList(raw)
+	return asCNBReleases(rels), nil
 }
 
-func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.CheckRequest, token string) (*wailsUpdater.Release, error) {
-	rels, err := m.fetchCNBReleases(ctx, token)
+// asCNBReleases 将 go-cnb SDK 的 Release 转为更新器内部结构（含时间与资产字段归一化）。
+func asCNBReleases(rels []*api.Release) []cnbRelease {
+	out := make([]cnbRelease, 0, len(rels))
+	for _, rel := range rels {
+		if rel == nil {
+			continue
+		}
+		assets := make([]cnbReleaseAsset, 0, len(rel.Assets))
+		for _, a := range rel.Assets {
+			if a == nil {
+				continue
+			}
+			downloadURL := a.BrowserDownloadUrl
+			if downloadURL == "" {
+				downloadURL = a.BrowerDownloadUrl
+			}
+			assets = append(assets, cnbReleaseAsset{
+				ID:                 a.Id,
+				Name:               a.Name,
+				ContentType:        a.ContentType,
+				Size:               int64(a.Size),
+				BrowserDownloadURL: downloadURL,
+				HashAlgo:           a.HashAlgo,
+				HashValue:          a.HashValue,
+			})
+		}
+		out = append(out, cnbRelease{
+			TagName:     rel.TagName,
+			Name:        rel.Name,
+			Body:        rel.Body,
+			Prerelease:  rel.Prerelease,
+			Draft:       rel.Draft,
+			PublishedAt: parseCNBTime(rel.PublishedAt),
+			Assets:      assets,
+		})
+	}
+	return out
+}
+
+// parseCNBTime 解析 CNB 返回的时间字符串（RFC3339），失败返回零值。
+func parseCNBTime(s string) time.Time {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
+	rels, err := m.fetchCNBReleases(ctx)
 	if errors.Is(err, errCNBUnauthorized) {
 		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_unauthorized"))
 	}
@@ -381,10 +433,7 @@ func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.Ch
 		return nil, fmt.Errorf("%s", i18n.T("log.updater_nightly_no_asset", "Tag", rel.TagName, "Platform", req.Platform, "Arch", req.Arch))
 	}
 	picked := assets[idx]
-	htmlURL := rel.HTMLURL
-	if htmlURL == "" {
-		htmlURL = "https://cnb.cool/dtapp/certflow/-/releases/tag/" + rel.TagName
-	}
+	htmlURL := "https://cnb.cool/dtapp/certflow/-/releases/tag/" + rel.TagName
 	out := &wailsUpdater.Release{
 		Version:     strings.TrimPrefix(strings.TrimPrefix(rel.TagName, "v"), "V"),
 		Channel:     releaseChannel(rel.Prerelease),
@@ -466,31 +515,6 @@ func pickNewestNightlyCNB(rels []cnbRelease) (cnbRelease, bool) {
 		}
 	}
 	return best, found
-}
-
-// decodeCNBReleaseList 兼容 CNB 列表接口的两种常见形状：裸数组与分页包装
-// （items / list / data）。形状不认识时返回错误，由调用方降级为「无更新」。
-func decodeCNBReleaseList(raw json.RawMessage) ([]cnbRelease, error) {
-	var list []cnbRelease
-	if err := json.Unmarshal(raw, &list); err == nil {
-		return list, nil
-	}
-	var wrap struct {
-		Items []cnbRelease `json:"items"`
-		List  []cnbRelease `json:"list"`
-		Data  []cnbRelease `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &wrap); err != nil {
-		return nil, err
-	}
-	switch {
-	case len(wrap.Items) > 0:
-		return wrap.Items, nil
-	case len(wrap.List) > 0:
-		return wrap.List, nil
-	default:
-		return wrap.Data, nil
-	}
 }
 
 // isNightlyTag 判断 tag 是否为 nightly 预发布（如 v1.2.4-nightly.20260101）。
@@ -588,27 +612,26 @@ func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req wailsUpdat
 	return out, nil
 }
 
-// cnbRelease / cnbReleaseAsset 是 CNB releases API 响应的最小子集。
+// cnbRelease / cnbReleaseAsset 是 CNB Release 的更新器内部结构（由 go-cnb SDK 转换而来）。
 // 与 GitHub 结构基本一致，但 asset.id 为字符串、且资产自带 hash_value（sha256）。
 type cnbRelease struct {
-	TagName     string            `json:"tag_name"`
-	Name        string            `json:"name"`
-	Body        string            `json:"body"`
-	Prerelease  bool              `json:"prerelease"`
-	Draft       bool              `json:"draft"`
-	PublishedAt time.Time         `json:"published_at"`
-	HTMLURL     string            `json:"html_url"`
-	Assets      []cnbReleaseAsset `json:"assets"`
+	TagName     string
+	Name        string
+	Body        string
+	Prerelease  bool
+	Draft       bool
+	PublishedAt time.Time
+	Assets      []cnbReleaseAsset
 }
 
 type cnbReleaseAsset struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	ContentType        string `json:"content_type"`
-	Size               int64  `json:"size"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	HashAlgo           string `json:"hash_algo"`
-	HashValue          string `json:"hash_value"`
+	ID                 string
+	Name               string
+	ContentType        string
+	Size               int64
+	BrowserDownloadURL string
+	HashAlgo           string
+	HashValue          string
 }
 
 // asReleaseAssetsCNB 将 CNB 资产列表转为 wailsGithub.ReleaseAsset（字段兼容）。
@@ -639,36 +662,20 @@ func (m *mirrorProvider) parseInstalled() time.Time {
 	return time.Time{}
 }
 
-// ghRelease / ghReleaseAsset 是 GitHub releases API 响应的最小子集，
-// 用于直接按 tag 拉取 nightly 预发布（provider 内部结构体未导出，此处自建模）。
-type ghRelease struct {
-	TagName     string           `json:"tag_name"`
-	Name        string           `json:"name"`
-	Body        string           `json:"body"`
-	Prerelease  bool             `json:"prerelease"`
-	Draft       bool             `json:"draft"`
-	PublishedAt time.Time        `json:"published_at"`
-	HTMLURL     string           `json:"html_url"`
-	Assets      []ghReleaseAsset `json:"assets"`
-}
-
-type ghReleaseAsset struct {
-	ID                 int64  `json:"id"`
-	Name               string `json:"name"`
-	ContentType        string `json:"content_type"`
-	Size               int64  `json:"size"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-}
-
-func asReleaseAssetsLocal(assets []ghReleaseAsset) []wailsGithub.ReleaseAsset {
-	out := make([]wailsGithub.ReleaseAsset, len(assets))
-	for i, a := range assets {
-		out[i] = wailsGithub.ReleaseAsset{
-			Name:        a.Name,
-			ContentType: a.ContentType,
-			Size:        a.Size,
-			URL:         a.BrowserDownloadURL,
+// asReleaseAssetsGitHub 将 go-github SDK 的资产列表转为 wailsGithub.ReleaseAsset，
+// URL 取 browser_download_url（公开直链，下载客户端无需再带鉴权头）。
+func asReleaseAssetsGitHub(assets []*ghSDK.ReleaseAsset) []wailsGithub.ReleaseAsset {
+	out := make([]wailsGithub.ReleaseAsset, 0, len(assets))
+	for _, a := range assets {
+		if a == nil {
+			continue
 		}
+		out = append(out, wailsGithub.ReleaseAsset{
+			Name:        a.GetName(),
+			ContentType: a.GetContentType(),
+			Size:        int64(a.GetSize()),
+			URL:         a.GetBrowserDownloadURL(),
+		})
 	}
 	return out
 }

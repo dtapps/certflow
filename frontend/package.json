@@ -10,7 +10,7 @@
     "qrcode": "^1.5.4",
     "tailwindcss": "^4.3.5",
     "vue": "3.6.0-rc.19",
-    "vue-echarts": "^8.3.2",
+    "vue-echarts": "^8.4.0",
     "vue-router": "^5.7.1"
   },
   "devDependencies": {

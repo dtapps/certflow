@@ -5,31 +5,34 @@
 # WAKE_OUTPUT 由 GORELEASER_ENV 注入，对应 wails.yaml 的 build.output（默认 bin/）。
 #
 # Wake 负责编译与安装包，产物按目标分目录放在 build.output 下。示例（WAKE_OUTPUT=bin）：
-#   linux   bin/linux-amd64/CertFlow_0.1.0_amd64.deb
-#           bin/linux-amd64/CertFlow-0.1.0.amd64.rpm
-#           bin/linux-amd64/CertFlow-0.1.0-amd64.pkg.tar.zst
-#           bin/linux-amd64/CertFlow-0.1.0_1.x86_64.xbps
-#           bin/linux-amd64/CertFlow-amd64.AppImage
-#           bin/linux-arm64/CertFlow_0.1.0_arm64.deb
-#           bin/linux-arm64/CertFlow-0.1.0.arm64.rpm
-#           bin/linux-arm64/CertFlow-0.1.0-arm64.pkg.tar.zst
-#           bin/linux-arm64/CertFlow-0.1.0_1.aarch64.xbps
-#           bin/linux-arm64/CertFlow-arm64.AppImage
-#   darwin  bin/darwin-amd64/CertFlow.dmg
-#           bin/darwin-arm64/CertFlow.dmg
-#   windows bin/windows-amd64/CertFlow-installer.exe
-#           bin/windows-amd64/CertFlow.msix
-#           bin/windows-arm64/CertFlow-installer.exe
-#           bin/windows-arm64/CertFlow.msix
+#   linux   bin/linux-amd64/wake-demo_0.1.0_amd64.deb
+#           bin/linux-amd64/wake-demo-0.1.0.amd64.rpm
+#           bin/linux-amd64/wake-demo-0.1.0-amd64.pkg.tar.zst
+#           bin/linux-amd64/wake-demo-0.1.0_1.x86_64.xbps
+#           bin/linux-amd64/wake-demo-amd64.AppImage
+#           bin/linux-arm64/wake-demo_0.1.0_arm64.deb
+#           bin/linux-arm64/wake-demo-0.1.0.arm64.rpm
+#           bin/linux-arm64/wake-demo-0.1.0-arm64.pkg.tar.zst
+#           bin/linux-arm64/wake-demo-0.1.0_1.aarch64.xbps
+#           bin/linux-arm64/wake-demo-arm64.AppImage
+#   darwin  bin/darwin-amd64/wake-demo.dmg
+#           bin/darwin-arm64/wake-demo.dmg
+#   windows bin/windows-amd64/wake-demo-installer.exe
+#           bin/windows-amd64/wake-demo.msix
+#           bin/windows-arm64/wake-demo-installer.exe
+#           bin/windows-arm64/wake-demo.msix
 # 升级器载荷在 Wake 工作区，按目标分目录放在 .wails/build/setup 下（build.output 只有安装包）。示例：
-#   linux   .wails/build/setup/linux-amd64/artifacts/CertFlow
-#           .wails/build/setup/linux-arm64/artifacts/CertFlow
-#   darwin  .wails/build/setup/darwin-amd64/artifacts/CertFlow.app
-#           .wails/build/setup/darwin-arm64/artifacts/CertFlow.app
-#   windows .wails/build/setup/windows-amd64/artifacts/CertFlow.exe
-#           .wails/build/setup/windows-arm64/artifacts/CertFlow.exe
-# 载荷打包为 release/updater-<APP>-<RawVersion>-<os>-<arch>.<ext>：linux 用 tar.gz（内含 <APP>），
-# darwin / windows 用 zip（内含 <APP>.app / <APP>.exe）；压缩包内单一顶层条目，符合更新器要求。
+#   linux   .wails/build/setup/linux-amd64/artifacts/wake-demo
+#           .wails/build/setup/linux-arm64/artifacts/wake-demo
+#   darwin  .wails/build/setup/darwin-amd64/artifacts/wake-demo.app
+#           .wails/build/setup/darwin-arm64/artifacts/wake-demo.app
+#   windows .wails/build/setup/windows-amd64/artifacts/wake-demo.exe
+#           .wails/build/setup/windows-arm64/artifacts/wake-demo.exe
+# 载荷文件名取 wails.yaml 的 binary_name（linux / windows）与 product_name（darwin .app），
+# 可能与 APP_NAME 大小写不同，因此 hook 按目录内容匹配：linux 取无扩展名的文件，
+# darwin 取 *.app 目录，windows 取 *.exe 且排除 *installer*。
+# 载荷打包为 release/updater-<APP>-<RawVersion>-<os>-<arch>.<ext>：linux 用 tar.gz（内含裸二进制），
+# darwin / windows 用 zip（内含 <APP>.app / 裸 exe）；压缩包内单一顶层条目，符合更新器要求。
 # 载荷本身可以是已压缩的二进制，hook 只打包、不改动源内容。
 # before.hooks 复制安装包并打包载荷；只读 .wails/build/setup 下的载荷，不调用 wails3、不编译。
 # GoReleaser 2.20.2 在 before.hooks 后仍要求 dist 为空，因此产物不能直接写进 dist；
@@ -75,24 +78,24 @@ before:
       if [ -n "$f" ]; then cp "$f" "release/{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-windows-arm64-installer.exe"; fi'
     - sh -c 'f=$(find "{{ .Env.WAKE_OUTPUT }}/windows-arm64" -maxdepth 1 -type f -name "*.msix" -print | head -n 1); if [
       -n "$f" ]; then cp "$f" "release/{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-windows-arm64.msix"; fi'
-    - sh -c 'f=".wails/build/setup/linux-amd64/artifacts/{{ .Env.APP_NAME }}"; if [ -e "$f" ]; then tar -czf "release/updater-{{
-      .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-linux-amd64.tar.gz" -C ".wails/build/setup/linux-amd64/artifacts" "{{ .Env.APP_NAME
-      }}"; fi'
-    - sh -c 'f=".wails/build/setup/linux-arm64/artifacts/{{ .Env.APP_NAME }}"; if [ -e "$f" ]; then tar -czf "release/updater-{{
-      .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-linux-arm64.tar.gz" -C ".wails/build/setup/linux-arm64/artifacts" "{{ .Env.APP_NAME
-      }}"; fi'
-    - sh -c 'd=$(pwd); f=".wails/build/setup/darwin-amd64/artifacts/{{ .Env.APP_NAME }}.app"; if [ -e "$f" ]; then (cd ".wails/build/setup/darwin-amd64/artifacts"
-      && zip -qr "$d/release/updater-{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-darwin-amd64.zip" "{{ .Env.APP_NAME }}.app");
-      fi'
-    - sh -c 'd=$(pwd); f=".wails/build/setup/darwin-arm64/artifacts/{{ .Env.APP_NAME }}.app"; if [ -e "$f" ]; then (cd ".wails/build/setup/darwin-arm64/artifacts"
-      && zip -qr "$d/release/updater-{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-darwin-arm64.zip" "{{ .Env.APP_NAME }}.app");
-      fi'
-    - sh -c 'd=$(pwd); f=".wails/build/setup/windows-amd64/artifacts/{{ .Env.APP_NAME }}.exe"; if [ -e "$f" ]; then (cd ".wails/build/setup/windows-amd64/artifacts"
-      && zip -qr "$d/release/updater-{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-windows-amd64.zip" "{{ .Env.APP_NAME }}.exe");
-      fi'
-    - sh -c 'd=$(pwd); f=".wails/build/setup/windows-arm64/artifacts/{{ .Env.APP_NAME }}.exe"; if [ -e "$f" ]; then (cd ".wails/build/setup/windows-arm64/artifacts"
-      && zip -qr "$d/release/updater-{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-windows-arm64.zip" "{{ .Env.APP_NAME }}.exe");
-      fi'
+    - sh -c 'd=".wails/build/setup/linux-amd64/artifacts"; f=$(find "$d" -maxdepth 1 -type f ! -name "*.*" -print
+      | head -n 1); if [ -n "$f" ]; then b=$(basename "$f"); tar -czf "release/updater-{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION
+      }}-linux-amd64.tar.gz" -C "$d" "$b"; fi'
+    - sh -c 'd=".wails/build/setup/linux-arm64/artifacts"; f=$(find "$d" -maxdepth 1 -type f ! -name "*.*" -print
+      | head -n 1); if [ -n "$f" ]; then b=$(basename "$f"); tar -czf "release/updater-{{ .Env.APP_NAME }}-{{ .Env.RAW_VERSION
+      }}-linux-arm64.tar.gz" -C "$d" "$b"; fi'
+    - sh -c 'd0=$(pwd); d=".wails/build/setup/darwin-amd64/artifacts"; f=$(find "$d" -maxdepth 1 -type d -name "*.app"
+      -print | head -n 1); if [ -n "$f" ]; then b=$(basename "$f"); (cd "$d" && zip -qr "$d0/release/updater-{{ .Env.APP_NAME
+      }}-{{ .Env.RAW_VERSION }}-darwin-amd64.zip" "$b"); fi'
+    - sh -c 'd0=$(pwd); d=".wails/build/setup/darwin-arm64/artifacts"; f=$(find "$d" -maxdepth 1 -type d -name "*.app"
+      -print | head -n 1); if [ -n "$f" ]; then b=$(basename "$f"); (cd "$d" && zip -qr "$d0/release/updater-{{ .Env.APP_NAME
+      }}-{{ .Env.RAW_VERSION }}-darwin-arm64.zip" "$b"); fi'
+    - sh -c 'd0=$(pwd); d=".wails/build/setup/windows-amd64/artifacts"; f=$(find "$d" -maxdepth 1 -type f -name "*.exe"
+      ! -name "*installer*" -print | head -n 1); if [ -n "$f" ]; then b=$(basename "$f"); (cd "$d" && zip -qr "$d0/release/updater-{{
+      .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-windows-amd64.zip" "$b"); fi'
+    - sh -c 'd0=$(pwd); d=".wails/build/setup/windows-arm64/artifacts"; f=$(find "$d" -maxdepth 1 -type f -name "*.exe"
+      ! -name "*installer*" -print | head -n 1); if [ -n "$f" ]; then b=$(basename "$f"); (cd "$d" && zip -qr "$d0/release/updater-{{
+      .Env.APP_NAME }}-{{ .Env.RAW_VERSION }}-windows-arm64.zip" "$b"); fi'
 
 builds:
   - id: none

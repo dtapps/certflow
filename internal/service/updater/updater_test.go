@@ -76,7 +76,7 @@ func TestCheckCNBStableDoesNotRequestGitHub(t *testing.T) {
 		if req.URL.Host != "api.cnb.cool" {
 			t.Fatalf("CNB check requested another source: %s", req.URL)
 		}
-		if got := req.Header.Get("Authorization"); got != "Bearer cnb-token" {
+		if got := req.Header.Get("Authorization"); got != "token cnb-token" {
 			t.Fatalf("Authorization = %q", got)
 		}
 		return testHTTPResponse(http.StatusOK, `[
