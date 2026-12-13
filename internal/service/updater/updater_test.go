@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"cnb.cool/dtapp/certflow/internal/settings"
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
@@ -27,39 +27,31 @@ func testHTTPResponse(status int, body string) *http.Response {
 	}
 }
 
-func newTestMirrorProvider(t *testing.T, cfg settings.Settings, cnbToken string, prerelease bool, transport roundTripFunc) *mirrorProvider {
+// withRepoSource 临时改写构建来源（升级渠道完全由它决定），用例结束自动还原。
+func withRepoSource(t *testing.T, source string) {
+	t.Helper()
+	old := buildinfo.RepoSource
+	buildinfo.RepoSource = source
+	t.Cleanup(func() { buildinfo.RepoSource = old })
+}
+
+func newTestMirrorProvider(t *testing.T, cnbToken string, prerelease bool, transport roundTripFunc) *mirrorProvider {
 	t.Helper()
 	client := &http.Client{Transport: transport}
 	provider, err := newMirrorProvider(github.Config{
 		Repository: "dtapps/certflow",
 		BaseURL:    "https://api.github.test",
 		Prerelease: prerelease,
-	}, client, client, "2026-01-01T00:00:00Z", "abc1234", cnbToken, func() settings.Settings {
-		return cfg
-	})
+	}, client, client, "2026-01-01T00:00:00Z", "abc1234", cnbToken)
 	if err != nil {
 		t.Fatalf("newMirrorProvider: %v", err)
 	}
 	return provider
 }
 
-func TestCNBTokenConfiguredReflectsBuildInjection(t *testing.T) {
-	previous := cnbToken
-	t.Cleanup(func() { cnbToken = previous })
-	service := NewSettingsServiceWrapper(nil)
-
-	cnbToken = ""
-	if service.IsCNBTokenConfigured() {
-		t.Fatal("expected CNB to be unavailable without an injected token")
-	}
-	cnbToken = "  cnb-token  "
-	if !service.IsCNBTokenConfigured() {
-		t.Fatal("expected CNB to be available with an injected token")
-	}
-}
-
-func TestCheckDefaultsToGitHubRegardlessOfLanguage(t *testing.T) {
-	provider := newTestMirrorProvider(t, settings.Settings{Language: "zh-CN"}, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+func TestCheckFallsBackToGitHubWhenRepoSourceEmpty(t *testing.T) {
+	withRepoSource(t, "")
+	provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "api.github.test" {
 			t.Fatalf("unexpected update source: %s", req.URL)
 		}
@@ -79,7 +71,8 @@ func TestCheckDefaultsToGitHubRegardlessOfLanguage(t *testing.T) {
 }
 
 func TestCheckCNBStableDoesNotRequestGitHub(t *testing.T) {
-	provider := newTestMirrorProvider(t, settings.Settings{Language: "en-US", UpdateSource: "cnb"}, "cnb-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withRepoSource(t, "cnb")
+	provider := newTestMirrorProvider(t, "cnb-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "api.cnb.cool" {
 			t.Fatalf("CNB check requested another source: %s", req.URL)
 		}
@@ -107,7 +100,8 @@ func TestCheckCNBStableDoesNotRequestGitHub(t *testing.T) {
 }
 
 func TestCheckCNBRequiresToken(t *testing.T) {
-	provider := newTestMirrorProvider(t, settings.Settings{UpdateSource: "cnb"}, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withRepoSource(t, "cnb")
+	provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		t.Fatalf("request made without CNB token: %s", req.URL)
 		return nil, nil
 	}))
@@ -118,8 +112,8 @@ func TestCheckCNBRequiresToken(t *testing.T) {
 }
 
 func TestDownloadUsesSourceRecordedAtCheck(t *testing.T) {
-	cfg := settings.Settings{UpdateSource: "cnb"}
-	provider := newTestMirrorProvider(t, cfg, "cnb-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	withRepoSource(t, "cnb")
+	provider := newTestMirrorProvider(t, "cnb-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host {
 		case "api.cnb.cool":
 			return testHTTPResponse(http.StatusOK, `[{"tag_name":"v2.0.0","assets":[{"name":"updater-darwin-arm64.zip","size":4,"browser_download_url":"https://cnb.cool/dtapp/certflow/download/updater-darwin-arm64.zip","hash_value":"61626364"}]}]`), nil
@@ -136,7 +130,6 @@ func TestDownloadUsesSourceRecordedAtCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	cfg.UpdateSource = "github"
 	var dst strings.Builder
 	if err := provider.Download(context.Background(), rel, &dst, nil); err != nil {
 		t.Fatalf("Download: %v", err)

@@ -22,6 +22,14 @@ export function HideWindow(): $CancellablePromise<void> {
 }
 
 /**
+ * RefreshMenu 重建托盘菜单，使「重启并安装更新」入口随更新状态即时出现/消失。
+ * 由 main.go 的 EventUpdateReady 回调调用。
+ */
+export function RefreshMenu(): $CancellablePromise<void> {
+    return $Call.ByID(2721938748);
+}
+
+/**
  * SetApp 设置 app 引用（用于获取应用生命周期）
  */
 export function SetApp(app: application$0.App | null): $CancellablePromise<void> {

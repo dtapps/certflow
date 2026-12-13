@@ -18,7 +18,7 @@ import * as settings$0 from "./internal/settings/models.js";
 import * as updater$0 from "../../../github.com/wailsapp/wails/v3/pkg/updater/models.js";
 
 /**
- * CheckForUpdates 使用当前设置中的更新源检查版本，返回可更新版本号。
+ * CheckForUpdates 使用构建来源（RepoSource）对应的更新源检查版本，返回可更新版本号。
  */
 export function CheckForUpdates(): $CancellablePromise<string> {
     return $Call.ByID(3843044444);
@@ -29,13 +29,6 @@ export function CheckForUpdates(): $CancellablePromise<string> {
  */
 export function GetSettings(): $CancellablePromise<settings$0.Settings> {
     return $Call.ByID(1954463446);
-}
-
-/**
- * IsCNBTokenConfigured 返回当前构建是否注入了 CNB Token，不向前端暴露 Token 内容。
- */
-export function IsCNBTokenConfigured(): $CancellablePromise<boolean> {
-    return $Call.ByID(1880115963);
 }
 
 /**

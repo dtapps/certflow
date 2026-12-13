@@ -1,0 +1,33 @@
+// Package buildinfo 集中存放构建期通过 -ldflags -X 注入的变量，
+// 并提供开发态 / 构建来源判断，避免这些变量散落在 main 包。
+package buildinfo
+
+// 以下变量由打包时注入：
+//
+//	-X cnb.cool/dtapp/certflow/internal/buildinfo.BuildTime=2026-08-06T12:00:00Z
+//	-X cnb.cool/dtapp/certflow/internal/buildinfo.RepoSource=cnb
+//	-X cnb.cool/dtapp/certflow/internal/buildinfo.GithubToken=xxx
+//	-X cnb.cool/dtapp/certflow/internal/buildinfo.CnbToken=xxx
+//	-X cnb.cool/dtapp/certflow/internal/buildinfo.GitCommit=abc1234
+var (
+	// BuildTime 构建时间（UTC，RFC3339，如 2026-08-06T12:00:00Z）。
+	BuildTime = ""
+	// RepoSource 构建来源，标识当前二进制由哪个平台构建发布："github" / "cnb"。
+	// 空字符串表示未注入（本地 dev），此时升级渠道回退到 GitHub。
+	RepoSource = ""
+	// GithubToken GitHub API Token（拉 Release 列表用），本地 dev 未注入则为空。
+	GithubToken = ""
+	// CnbToken CNB API Token（CNB 源检测更新必需），本地 dev 未注入则为空。
+	CnbToken = ""
+	// GitCommit 构建时注入的提交哈希（Wake 按 wails.yaml 的 commit_symbol 注入，本地为空）。
+	GitCommit = ""
+)
+
+// IsDev 是否为开发模式：版本号仍是本地默认值 "dev"（发布构建会注入真实版本）。
+func IsDev() bool { return Version == "dev" }
+
+// IsCNB 当前二进制是否由 CNB 平台构建发布。
+func IsCNB() bool { return RepoSource == "cnb" }
+
+// IsGitHub 当前二进制是否由 GitHub 平台构建发布。
+func IsGitHub() bool { return RepoSource == "github" }

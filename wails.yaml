@@ -4,7 +4,6 @@ project:
   name: CertFlow
   product_name: CertFlow
   identifier: net.dtapp.certflow
-  version: 0.1.0
   binary_name: certflow
   company: DTApp
   description: SSL 证书管理工具，支持证书申请、续期、过期监控等功能。
@@ -12,8 +11,10 @@ project:
   comments: SSL certificate management tool with support for certificate issuance, renewal, and expiration monitoring.
   kind: gui
   icon: assets/appicon.png
-  # Wake 编译时自动把 git revision 注入到这个变量
-  commit_symbol: main.gitCommit
+  # Wake 自动处理
+  version_file: internal/buildinfo/version.go
+  version_symbol: Version
+  commit_symbol: cnb.cool/dtapp/certflow/internal/buildinfo.GitCommit
 frontend:
   directory: frontend
   install: [pnpm, install]
@@ -31,10 +32,19 @@ build:
     CGO_ENABLED: '0'
 darwin:
   icon: assets/appicon.png
+  product_name: CertFlow
+  identifier: net.dtapp.certflow
+  build_number: 1
 linux:
   icon: assets/appicon.png
+  product_name: CertFlow
+  identifier: net.dtapp.certflow
+  build_number: 1
 windows:
   icon: assets/appicon.ico
+  product_name: CertFlow
+  identifier: net.dtapp.certflow
+  build_number: 1
 targets:
   darwin/arm64:
     environment:

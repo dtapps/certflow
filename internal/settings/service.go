@@ -56,7 +56,6 @@ type Settings struct {
 	Theme                string      `json:"theme" mapstructure:"theme"`                                     // 主题：dark/light/auto
 	Prerelease           bool        `json:"prerelease" mapstructure:"prerelease"`                           // 是否检查预发布版本
 	UpdateCheckInterval  int         `json:"update_check_interval" mapstructure:"update_check_interval"`     // 自动检查更新间隔（小时，0 表示关闭，仅在启动时检查一次）
-	UpdateSource         string      `json:"update_source" mapstructure:"update_source"`                     // 更新源：github/cnb
 	AutoRestart          bool        `json:"auto_restart" mapstructure:"auto_restart"`                       // 更新安装完成后是否自动重启应用
 	DNSConfigs           []DNSConfig `json:"dns_configs" mapstructure:"dns_configs"`                         // DNS 解析配置列表
 	Proxy                ProxyConfig `json:"proxy" mapstructure:"proxy"`                                     // 代理配置
@@ -154,7 +153,6 @@ func DefaultSettings() Settings {
 		Theme:                "auto",
 		Prerelease:           false,
 		UpdateCheckInterval:  0,
-		UpdateSource:         "github",
 		AutoRestart:          false,
 		DNSConfigs:           builtinDNSConfigs(nil),
 		Proxy: ProxyConfig{
@@ -225,9 +223,6 @@ func NewService(dataDir string) (*Service, error) {
 	if err := v.Unmarshal(&s.settings); err != nil {
 		return nil, fmt.Errorf("%s", i18n.T("error.load_settings_failed", "Error", err))
 	}
-	if s.settings.UpdateSource != "cnb" {
-		s.settings.UpdateSource = "github"
-	}
 
 	// 同步内置 DNS 条目
 	s.updateDefaultDNS()
@@ -262,7 +257,6 @@ func (s *Service) setDefaults() {
 	s.v.SetDefault("theme", def.Theme)
 	s.v.SetDefault("prerelease", def.Prerelease)
 	s.v.SetDefault("update_check_interval", def.UpdateCheckInterval)
-	s.v.SetDefault("update_source", def.UpdateSource)
 	s.v.SetDefault("auto_restart", def.AutoRestart)
 	s.v.SetDefault("dns_configs", def.DNSConfigs)
 	s.v.SetDefault("proxy", def.Proxy)
@@ -296,9 +290,6 @@ func (s *Service) startWatching() {
 			if err := s.v.Unmarshal(&s.settings); err != nil {
 				logging.Error("%s", i18n.T("log.settings_reload_failed", "Error", err))
 				return
-			}
-			if s.settings.UpdateSource != "cnb" {
-				s.settings.UpdateSource = "github"
 			}
 			logging.Info("%s", i18n.T("log.settings_reloaded"))
 
@@ -361,7 +352,6 @@ func (s *Service) writeConfig() error {
 	v.Set("theme", s.settings.Theme)
 	v.Set("prerelease", s.settings.Prerelease)
 	v.Set("update_check_interval", s.settings.UpdateCheckInterval)
-	v.Set("update_source", s.settings.UpdateSource)
 	v.Set("auto_restart", s.settings.AutoRestart)
 	v.Set("dns_configs", s.settings.DNSConfigs)
 	v.Set("proxy", s.settings.Proxy)

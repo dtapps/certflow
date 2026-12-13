@@ -7,11 +7,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"cnb.cool/dtapp/certflow/internal/auth"
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ca"
 	"cnb.cool/dtapp/certflow/internal/certificate"
 	"cnb.cool/dtapp/certflow/internal/data"
@@ -28,36 +28,27 @@ import (
 	"cnb.cool/dtapp/certflow/internal/notification"
 	"cnb.cool/dtapp/certflow/internal/scanner"
 	"cnb.cool/dtapp/certflow/internal/scheduler"
+	selfupdater "cnb.cool/dtapp/certflow/internal/service/updater"
 	"cnb.cool/dtapp/certflow/internal/settings"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsEvents "github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/updater"
-	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
-
-// 当前版本号（构建时通过 -ldflags 覆盖）不带 v
-var currentVersion = "dev"
 
 // displayVersion 返回界面展示用的版本号：CI 注入的纯数字版本（如 1.2.3）加上
 // v 前缀，与发布 tag（v1.2.3）及更新窗口的显示口径对齐；非数字版本（如本地
 // dev 构建的 "dev"）原样返回，避免出现 "CertFlow vdev"。
 // 注意：仅用于展示；updater.CurrentVersion / 日志 / 统计上报仍用原始值。
 func displayVersion() string {
-	v := currentVersion
+	v := buildinfo.Version
 	if v == "" || v[0] < '0' || v[0] > '9' {
 		return v
 	}
 	return "v" + v
 }
-
-// 构建信息（构建时通过 -ldflags 覆盖）
-var buildTime = ""
-var gitCommit = ""
-var githubToken = ""
-var cnbToken = ""
 
 // appQuitting 标记应用已进入退出流程。
 // Wails 退出时会关闭所有窗口；若「关闭即隐藏到托盘」的钩子此时仍然 Cancel，
@@ -105,14 +96,14 @@ func (e *monitorEventEmitter) EmitMonitorUpdated(payload events.MonitorUpdatedPa
 
 func main() {
 	// 确定数据目录
-	// 开发构建（currentVersion == "dev"，即 `wails3 dev` / 未注入 VERSION）使用独立的
+	// 开发构建（buildinfo.IsDev()，即 `wails3 dev` / 未注入 VERSION）使用独立的
 	// .certflow.dev 目录，与正式版 .certflow 隔离，避免开发调试污染正式数据。
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		log.Fatalf("Failed to get home dir: %v", err)
 	}
 	dataDirName := ".certflow"
-	if currentVersion == "dev" {
+	if buildinfo.IsDev() {
 		dataDirName = ".certflow.dev"
 	}
 	dataDir := filepath.Join(homeDir, dataDirName)
@@ -153,7 +144,7 @@ func main() {
 		}
 	}()
 	defer logging.Global().Close()
-	logging.Info(i18n.T("log.app_starting", "Version", currentVersion, "BuildTime", formatBuildTime(buildTime), "GitCommit", gitCommit))
+	logging.Info(i18n.T("log.app_starting", "Version", buildinfo.Version, "BuildTime", formatBuildTime(buildinfo.BuildTime), "GitCommit", buildinfo.GitCommit))
 	logging.Info(i18n.T("log.data_dir", "Dir", dataDir))
 
 	// 初始化 HTTP 请求日志（独立日志库 httplog.db，仅 DEBUG 级别记录）
@@ -327,59 +318,12 @@ func main() {
 	//（UA 注入、代理、自定义 DNS），避免丢失全局注入与可观测性。
 	updaterCheckClient := network.BuildHTTPClient(settingsService.Get())
 	updaterDownloadClient := network.BuildDownloadHTTPClient(settingsService.Get())
-	gh, err := newMirrorProvider(github.Config{
-		Repository:    "dtapps/certflow",
-		Token:         githubToken,
-		Prerelease:    settingsService.Get().Prerelease,
-		ChecksumAsset: "SHA256SUMS",
-		// 自定义资源匹配：仅匹配「升级专用文件」（文件名以 updater- 开头）。
-		// 打包/安装文件（Windows -install.exe、macOS .app.zip、Linux
-		// AppImage/deb/rpm/pkg.tar.zst）只用于首次安装，不用于自更新；
-		// 升级文件统一压缩（Windows/macOS 为 .zip，Linux 为 .tar.gz），内
-		// 含单一二进制，由 updater 下载、校验（SHA256SUMS）后替换自身。
-		AssetMatcher: func(req updater.CheckRequest, assets []github.ReleaseAsset) int {
-			plat := strings.ToLower(req.Platform)
-			arch := strings.ToLower(req.Arch)
-			logging.Debug(i18n.T("log.updater_matcher_start", "Plat", plat, "Arch", arch, "Count", len(assets)))
-			for i, a := range assets {
-				name := strings.ToLower(a.Name)
-				logging.Debug(i18n.T("log.updater_matcher_check", "Index", i, "Name", a.Name))
-				// 仅升级专用文件（updater- 前缀）参与自更新
-				if !strings.HasPrefix(name, "updater-") {
-					logging.Debug(i18n.T("log.updater_matcher_skip_not_updater"))
-					continue
-				}
-				if strings.HasSuffix(name, ".sig") || strings.HasSuffix(name, ".asc") || strings.HasSuffix(name, ".zsync") {
-					logging.Debug(i18n.T("log.updater_matcher_skip_sig"))
-					continue
-				}
-				// 升级文件必须是压缩归档（.zip / .tar.gz / .tgz）
-				if !strings.HasSuffix(name, ".zip") &&
-					!strings.HasSuffix(name, ".tar.gz") &&
-					!strings.HasSuffix(name, ".tgz") {
-					logging.Debug(i18n.T("log.updater_matcher_skip_format"))
-					continue
-				}
-				if plat != "" && !strings.Contains(name, plat) {
-					logging.Debug(i18n.T("log.updater_matcher_skip_plat", "Plat", plat))
-					continue
-				}
-				if arch != "" && !strings.Contains(name, arch) {
-					logging.Debug(i18n.T("log.updater_matcher_skip_arch", "Arch", arch))
-					continue
-				}
-				logging.Debug(i18n.T("log.updater_matcher_hit", "Index", i, "Name", a.Name))
-				return i
-			}
-			logging.Debug(i18n.T("log.updater_matcher_none"))
-			return -1
-		},
-	}, updaterCheckClient, updaterDownloadClient, buildTime, gitCommit, cnbToken, settingsService.Get)
+	gh, err := selfupdater.New(updaterCheckClient, updaterDownloadClient, settingsService.Get().Prerelease)
 	if err != nil {
 		logging.Error(i18n.T("log.updater_init_failed"), err)
 	} else {
 		if err := app.Updater.Init(updater.Config{
-			CurrentVersion: currentVersion,
+			CurrentVersion: buildinfo.Version,
 			Providers:      []updater.Provider{gh},
 			// 周期性自动检查：取自设置项 update_check_interval（单位小时），
 			// 0 表示关闭（只保留启动时的单次检查，见 checkUpdateOnStart）。
@@ -536,12 +480,12 @@ func main() {
 	helpSubmenu := appMenu.AddSubmenu(i18n.T("menu.help"))
 	helpSubmenu.Add(i18n.T("menu.about")).
 		OnClick(func(ctx *application.Context) {
-			aboutMsg := fmt.Sprintf("CertFlow\n\n%s: %s", i18n.T("settings.about.version"), currentVersion)
-			if buildTime != "" {
-				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.buildTime"), buildTime)
+			aboutMsg := fmt.Sprintf("CertFlow\n\n%s: %s", i18n.T("settings.about.version"), buildinfo.Version)
+			if buildinfo.BuildTime != "" {
+				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.buildTime"), buildinfo.BuildTime)
 			}
-			if gitCommit != "" {
-				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.gitCommit"), gitCommit)
+			if buildinfo.GitCommit != "" {
+				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.gitCommit"), buildinfo.GitCommit)
 			}
 			app.Dialog.Info().
 				SetTitle(i18n.T("menu.about")).
@@ -578,7 +522,7 @@ func main() {
 	})
 
 	// 启动后异步检查更新（周期性检查与自动重启见 update.go）
-	if currentVersion != "dev" {
+	if !buildinfo.IsDev() {
 		checkUpdateOnStart(app)
 	}
 
