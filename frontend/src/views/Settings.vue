@@ -55,7 +55,6 @@ const defaultSettings: SafeSettings = {
   theme: 'auto',
   prerelease: false,
   update_check_interval: 0,
-  update_source: 'github',
   auto_restart: false,
   dns_configs: [],
   proxy: { enabled: false, protocol: 'http', host: '', port: 8080 },
@@ -70,7 +69,6 @@ const notificationEnabled = ref(false)
 
 const loading = ref(false)
 const checkingUpdate = ref(false)
-const cnbTokenConfigured = ref(false)
 const appVersion = ref('')
 
 // 日志查看器状态
@@ -197,11 +195,7 @@ watch(currentLocale, (val) => {
 const loadSettings = async () => {
   loading.value = true
   try {
-    const [loaded, tokenConfigured] = await Promise.all([
-      SettingsService.GetSettings(),
-      SettingsService.IsCNBTokenConfigured(),
-    ])
-    cnbTokenConfigured.value = tokenConfigured
+    const loaded = await SettingsService.GetSettings()
     // 确保数组不为 null（Wails 生成的类型中标注为 | null）
     const safe: SafeSettings = {
       ...loaded,
@@ -211,7 +205,6 @@ const loadSettings = async () => {
       })),
       proxy: loaded.proxy || { enabled: false, protocol: 'http', host: '', port: 8080 },
       log: loaded.log || { level: 'INFO', max_mb: 10, max_backups: 5 },
-      update_source: loaded.update_source === 'cnb' && cnbTokenConfigured.value ? 'cnb' : 'github',
     }
     settings.value = safe
     console.debug(
@@ -532,15 +525,6 @@ const languageOptions = [
   { label: t('lang.zh'), value: LOCALE_ZH_CN },
   { label: t('lang.en'), value: LOCALE_EN_US },
 ]
-
-const updateSourceOptions = computed(() => [
-  { label: 'GitHub', value: 'github' },
-  {
-    label: 'CNB',
-    value: 'cnb',
-    disabled: !cnbTokenConfigured.value,
-  },
-])
 
 const themeOptions = [
   { label: t('theme.auto'), value: 'auto' },
@@ -952,17 +936,6 @@ onMounted(async () => {
             <span class="opacity-50">{{ t('settings.about.version') }}</span><span>{{
               appVersion || 'unknown'
             }}</span>
-          </div>
-          <div class="flex items-center justify-between gap-4 py-2">
-            <div>
-              <span class="opacity-50">{{ t('settings.about.updateSource') }}</span>
-              <p class="text-xs opacity-40 mt-0.5">{{ t('settings.about.updateSource.desc') }}</p>
-            </div>
-            <n-select
-              v-model:value="settings.update_source"
-              :options="updateSourceOptions"
-              class="w-40 shrink-0"
-            />
           </div>
           <div class="flex items-center justify-between py-2">
             <div>

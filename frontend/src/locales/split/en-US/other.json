@@ -836,8 +836,6 @@
   "settings.about.title": "About",
   "settings.about.upToDate": "You are using the latest version",
   "settings.about.updateAvailable": "Version v{version} is available. Use the tray menu to restart and install it.",
-  "settings.about.updateSource": "Update Source",
-  "settings.about.updateSource.desc": "Version checks, verification, and downloads all use the selected source. CNB is available only when this build includes a CNB token.",
   "settings.about.version": "Version",
   "settings.about.versionValue": "v0.0.1 Alpha",
   "settings.autostart.enabled": "Launch at Login",

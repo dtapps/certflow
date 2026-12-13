@@ -177,6 +177,7 @@
   "error.no_pending_challenge": "该证书没有待完成的 DNS 挑战",
   "error.notification_failed": "桌面通知发送失败",
   "error.notification_permission_denied": "用户拒绝了通知权限",
+  "error.notification_service_unavailable": "系统通知服务不可用",
   "error.only_pending_can_resume": "只有处理中的证书可以恢复挑战",
   "error.open_db_failed": "初始化数据库失败",
   "error.open_httplog_db_failed": "打开 HTTP 请求日志数据库失败: {{.Error}}",

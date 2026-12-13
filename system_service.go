@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/logging"
 	"cnb.cool/dtapp/certflow/internal/useragent"
@@ -58,7 +59,7 @@ func (s *SystemServiceWrapper) GetEnvironmentInfo() application.EnvironmentInfo 
 
 // GetVersion 获取应用版本号
 func (s *SystemServiceWrapper) GetVersion() string {
-	return currentVersion
+	return buildinfo.Version
 }
 
 // SetUserAgent 设置全局 User-Agent（前端启动时传入 WebView 的 navigator.userAgent）。

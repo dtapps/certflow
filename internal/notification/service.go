@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"uuid"
 
 	"cnb.cool/dtapp/certflow/internal/ent"
@@ -19,6 +20,10 @@ type NotificationService struct {
 	notifService *notifications.NotificationService
 	app          *application.App
 	db           *ent.Client
+	// 系统通知是否可用：macOS 要求应用已打包并签名，开发态下 Wails 初始化会失败，
+	// 失败后任何原生通知调用都会触发 UNUserNotificationCenter 的 NSException 崩溃，
+	// 因此这里记录可用性，不可用时跳过原生调用。
+	available atomic.Bool
 }
 
 // SetApp 设置 Wails 应用引用（用于向前端发送事件）
@@ -52,6 +57,9 @@ type NotificationOption struct {
 
 // Init 初始化通知服务（需要在 Wails 应用启动时调用）
 func (s *NotificationService) Init() error {
+	if !s.available.Load() {
+		return fmt.Errorf("%s", i18n.T("error.notification_service_unavailable"))
+	}
 	// 请求通知权限
 	authorized, err := s.notifService.RequestNotificationAuthorization()
 	if err != nil {
@@ -92,7 +100,11 @@ func (s *NotificationService) SendNotification(opt NotificationOption) error {
 		options.CategoryID = opt.Category
 	}
 
-	err := s.notifService.SendNotification(options)
+	// 系统通知不可用时跳过原生调用（仍照常入库并推送站内通知事件）
+	var err error
+	if s.available.Load() {
+		err = s.notifService.SendNotification(options)
+	}
 
 	// 保存到数据库（测试通知跳过）
 	if s.db != nil && !opt.SkipDB {
@@ -288,21 +300,38 @@ func (s *NotificationService) SendDeployFailedSite(site, target, reason string) 
 
 // OnNotificationResponse 设置通知响应回调
 func (s *NotificationService) OnNotificationResponse(callback func(result notifications.NotificationResult)) {
+	if !s.available.Load() {
+		return
+	}
 	s.notifService.OnNotificationResponse(callback)
 }
 
 // RegisterNotificationCategory 注册通知类别
 func (s *NotificationService) RegisterNotificationCategory(category notifications.NotificationCategory) error {
+	if !s.available.Load() {
+		return nil
+	}
 	return s.notifService.RegisterNotificationCategory(category)
 }
 
 // ServiceStartup 服务启动（用于 Wails 服务注册）
+// macOS 通知要求应用已打包并签名，开发态（未打包）下 Wails 会返回
+// "notifications require a valid bundle identifier"。通知属非关键能力，
+// 这里降级为告警，避免整个应用启动失败。
 func (s *NotificationService) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
-	return s.notifService.ServiceStartup(ctx, options)
+	if err := s.notifService.ServiceStartup(ctx, options); err != nil {
+		logging.Warn(i18n.T("log.notification_service_unavailable", "Error", err))
+		return nil
+	}
+	s.available.Store(true)
+	return nil
 }
 
 // CheckPermission 检查通知权限是否已授权
 func (s *NotificationService) CheckPermission() bool {
+	if !s.available.Load() {
+		return false
+	}
 	authorized, err := s.notifService.CheckNotificationAuthorization()
 	if err != nil {
 		logging.Error(i18n.T("log.check_notification_permission_failed", "Error", err))
@@ -313,6 +342,9 @@ func (s *NotificationService) CheckPermission() bool {
 
 // RequestPermission 请求通知权限（在用户开启通知时调用）
 func (s *NotificationService) RequestPermission() bool {
+	if !s.available.Load() {
+		return false
+	}
 	authorized, err := s.notifService.RequestNotificationAuthorization()
 	if err != nil {
 		logging.Error(i18n.T("log.request_notification_auth_failed", "Error", err))

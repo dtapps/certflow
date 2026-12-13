@@ -177,6 +177,7 @@
   "error.no_pending_challenge": "This certificate has no pending DNS challenge",
   "error.notification_failed": "Failed to send desktop notification",
   "error.notification_permission_denied": "User denied notification permission",
+  "error.notification_service_unavailable": "Notification service unavailable",
   "error.only_pending_can_resume": "Only pending certificates can resume challenge",
   "error.open_db_failed": "Failed to initialize database",
   "error.open_httplog_db_failed": "Failed to open HTTP request log database: {{.Error}}",
