@@ -31,7 +31,7 @@ build:
   environment:
     CGO_ENABLED: '0'
 darwin:
-  icon: assets/appicon.png
+  icon: assets/appicon.icns
   product_name: CertFlow
   identifier: net.dtapp.certflow
   build_number: 1
@@ -86,10 +86,10 @@ profiles:
         formats: [dmg]
         sign: true
       windows/amd64:
-        formats: [nsis]
+        formats: [nsis, msix]
         sign: true
       windows/arm64:
-        formats: [nsis]
+        formats: [nsis, msix]
         sign: true
       darwin/amd64:
         formats: [dmg]
@@ -98,5 +98,11 @@ profiles:
         formats: [deb, rpm, archlinux]
         sign: true
       linux/arm64:
-        formats: [archlinux, rpm, deb]
+        formats: [deb, rpm, archlinux]
         sign: true
+packages:
+  dmg:
+    file_icon: assets/appicon.icns
+  msix:
+    publisher: CN=dtapps Code Signing
+
