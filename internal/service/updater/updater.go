@@ -149,6 +149,18 @@ func New(checkClient, downloadClient *http.Client, prerelease bool) (wailsUpdate
 	}, checkClient, downloadClient, buildinfo.BuildTime, buildinfo.GitCommit, buildinfo.CnbToken)
 }
 
+// assetNamesForError 汇总资产名，用于「没有匹配资产」的错误提示里直接展示本次实际产出了什么。
+func assetNamesForError(assets []wailsGithub.ReleaseAsset) string {
+	if len(assets) == 0 {
+		return "-"
+	}
+	names := make([]string, 0, len(assets))
+	for _, a := range assets {
+		names = append(names, a.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
 // matchUpdaterAsset 在 Release 资产里挑出当前平台的升级载荷：
 // 只认 `updater-` 前缀的压缩归档（排除签名与 zsync 文件），并按 `-<os>-<arch>.`
 // 分段匹配，避免 <APP> 或 <RawVersion> 里恰好出现 os / arch 字样时误选到另一个架构。
@@ -242,7 +254,7 @@ func (m *mirrorProvider) Check(ctx context.Context, req wailsUpdater.CheckReques
 		if source == "cnb" {
 			rel, err = m.checkStableCNB(ctx, req)
 		} else {
-			rel, err = m.Provider.Check(ctx, req)
+			rel, err = m.checkStableGitHub(ctx, req)
 		}
 	}
 	if err != nil {
@@ -272,15 +284,11 @@ func (m *mirrorProvider) checkNightlyGitHub(ctx context.Context, req wailsUpdate
 
 	rels, resp, err := m.ghClient.Repositories.ListReleases(ctx, owner, repo, &ghSDK.ListOptions{PerPage: 30})
 	if err != nil {
-		status := 0
-		if resp != nil && resp.Response != nil {
-			status = resp.StatusCode
-		}
 		// 尚无 nightly 预发布，回退稳定版。
-		if status == http.StatusNotFound {
+		if resp != nil && resp.Response != nil && resp.StatusCode == http.StatusNotFound {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%s", i18n.T("log.updater_github_api_error", "Status", status, "Body", err.Error()))
+		return nil, githubAPIError(resp, err)
 	}
 
 	rel, ok := pickNewestNightlyGitHub(rels)
@@ -288,6 +296,107 @@ func (m *mirrorProvider) checkNightlyGitHub(ctx context.Context, req wailsUpdate
 		return nil, nil
 	}
 	return m.buildNightlyRelease(ctx, req, rel.GetTagName(), rel.GetName(), rel.GetBody(), rel.GetHTMLURL(), rel.GetDraft(), releasePublishedAt(rel), asReleaseAssetsGitHub(rel.Assets), nil, "github")
+}
+
+// githubAPIError 把 GitHub API 失败转成可读错误：网络类失败与 HTTP 错误分开描述，
+// 避免出现「GitHub API 返回 0」这种看不出原因的提示。
+func githubAPIError(resp *ghSDK.Response, err error) error {
+	status := 0
+	if resp != nil && resp.Response != nil {
+		status = resp.StatusCode
+	}
+	if status == 0 {
+		return fmt.Errorf("%s", i18n.T("log.updater_github_api_unreachable", "Error", err))
+	}
+	return fmt.Errorf("%s", i18n.T("log.updater_github_api_error", "Status", status, "Body", err.Error()))
+}
+
+// checkStableGitHub 通过 go-github SDK 取稳定版 Release 并挑选升级载荷。
+// 预发布开关打开时取 releases 列表首个非草稿项（与 wails 提供程序语义一致），否则取
+// releases/latest；没有匹配载荷时报错会带上本次实际资产清单，而不是只说「没有资产」。
+func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
+	owner, repo, ok := splitRepo(m.repo)
+	if !ok {
+		return nil, nil
+	}
+
+	var rel *ghSDK.RepositoryRelease
+	if m.prerelease {
+		rels, resp, err := m.ghClient.Repositories.ListReleases(ctx, owner, repo, &ghSDK.ListOptions{PerPage: 30})
+		if err != nil {
+			if resp != nil && resp.Response != nil && resp.StatusCode == http.StatusNotFound {
+				return nil, nil
+			}
+			return nil, githubAPIError(resp, err)
+		}
+		// 预发布通道按 semver 取最高的非草稿、非 nightly 项：nightly 已在 checkNightly 里按
+		// build_time / commit 判定过，这里跳过它，避免 nightly 判定为「已是最新」后又在此被选中。
+		for _, r := range rels {
+			if r == nil || r.GetDraft() || isNightlyTag(r.GetTagName()) {
+				continue
+			}
+			tag := canonicalSemver(r.GetTagName())
+			if !semver.IsValid(tag) || semver.Compare(tag, canonicalSemver(req.CurrentVersion)) <= 0 {
+				continue
+			}
+			if rel == nil || semver.Compare(tag, canonicalSemver(rel.GetTagName())) > 0 {
+				rel = r
+			}
+		}
+	} else {
+		latest, resp, err := m.ghClient.Repositories.GetLatestRelease(ctx, owner, repo)
+		if err != nil {
+			if resp != nil && resp.Response != nil && resp.StatusCode == http.StatusNotFound {
+				return nil, nil
+			}
+			return nil, githubAPIError(resp, err)
+		}
+		rel = latest
+	}
+	// 没有任何可用 Release（或都不高于当前版本）→ 无更新。
+	if rel == nil || rel.GetDraft() {
+		return nil, nil
+	}
+
+	tag := rel.GetTagName()
+	if semver.Compare(canonicalSemver(tag), canonicalSemver(req.CurrentVersion)) <= 0 {
+		logging.Debug("%s", i18n.T("log.updater_no_update", "Current", req.CurrentVersion))
+		return nil, nil
+	}
+
+	assets := asReleaseAssetsGitHub(rel.Assets)
+	idx := m.assetMatcher(req, assets)
+	if idx < 0 || idx >= len(assets) {
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_release_no_asset", "Tag", tag, "Platform", req.Platform, "Arch", req.Arch, "Assets", assetNamesForError(assets)))
+	}
+	picked := assets[idx]
+
+	out := &wailsUpdater.Release{
+		Version:     strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V"),
+		Channel:     releaseChannel(rel.GetPrerelease()),
+		Name:        rel.GetName(),
+		Notes:       rel.GetBody(),
+		PublishedAt: releasePublishedAt(rel),
+		Artifact: wailsUpdater.Artifact{
+			Filename: picked.Name,
+			Filetype: ftypeOfLocal(picked.Name),
+			Size:     picked.Size,
+			Platform: req.Platform,
+			Arch:     req.Arch,
+		},
+		Metadata: map[string]any{
+			updateSourceMetadataKey:    "github",
+			"github.asset.contentType": picked.ContentType,
+			"github.release.tag":       tag,
+			"github.release.htmlURL":   rel.GetHTMLURL(),
+			"github.asset.url":         picked.URL,
+		},
+	}
+	// 与 wails 提供程序一致：从 SHA256SUMS 侧车取摘要用于安装前校验；取不到则降级跳过。
+	if digest, _, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "github"); ok {
+		out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
+	}
+	return out, nil
 }
 
 // splitRepo 拆分 "owner/repo" 形式的仓库路径（go-github 接口需要分开传入）。
@@ -324,7 +433,7 @@ func pickNewestNightlyGitHub(rels []*ghSDK.RepositoryRelease) (*ghSDK.Repository
 // checkNightlyCNB 通过 go-cnb SDK 列出 Release，挑出最新的 nightly 预发布。
 func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
 	rels, err := m.fetchCNBReleases(ctx)
-	if errors.Is(err, errCNBUnauthorized) {
+	if _, ok := errors.AsType[*cnbUnauthorizedError](err); ok {
 		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unauthorized"))
 		return nil, nil
 	}
@@ -345,7 +454,11 @@ func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req wailsUpdater.C
 	return m.buildNightlyRelease(ctx, req, rel.TagName, rel.Name, rel.Body, htmlURL, rel.Draft, rel.PublishedAt, asReleaseAssetsCNB(rel.Assets), hashes, "cnb")
 }
 
-var errCNBUnauthorized = errors.New("cnb unauthorized")
+// cnbUnauthorizedError 表示 CNB 明确返回 HTTP 401（Token 无效 / 无权读取 Releases），
+// detail 为 CNB 响应原文，用于把真实原因带进提示，而不是笼统地断言 Token 无效。
+type cnbUnauthorizedError struct{ detail string }
+
+func (e *cnbUnauthorizedError) Error() string { return e.detail }
 
 // fetchCNBReleases 通过 go-cnb SDK 拉取 CNB Release 列表（固定第一页 30 条）。
 func (m *mirrorProvider) fetchCNBReleases(ctx context.Context) ([]cnbRelease, error) {
@@ -359,7 +472,11 @@ func (m *mirrorProvider) fetchCNBReleases(ctx context.Context) ([]cnbRelease, er
 		case http.StatusNotFound:
 			return nil, nil
 		case http.StatusUnauthorized:
-			return nil, errCNBUnauthorized
+			// SDK 的错误串含请求方法/URL/httpcode/errcode/errmsg/traceid，压成一行便于在提示里阅读。
+			return nil, &cnbUnauthorizedError{detail: strings.Join(strings.Fields(err.Error()), " ")}
+		}
+		if status == 0 {
+			return nil, fmt.Errorf("%s", i18n.T("log.updater_cnb_api_unreachable", "Error", err))
 		}
 		return nil, fmt.Errorf("%s", i18n.T("log.updater_cnb_api_error", "Status", status, "Body", err.Error()))
 	}
@@ -416,21 +533,22 @@ func parseCNBTime(s string) time.Time {
 
 func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
 	rels, err := m.fetchCNBReleases(ctx)
-	if errors.Is(err, errCNBUnauthorized) {
-		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_unauthorized"))
+	if unauth, ok := errors.AsType[*cnbUnauthorizedError](err); ok {
+		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_unauthorized", "Status", http.StatusUnauthorized, "Body", unauth.detail))
 	}
 	if err != nil {
 		return nil, err
 	}
 	rel, ok := pickNewestCNBRelease(rels, req.CurrentVersion, m.prerelease)
 	if !ok {
+		logging.Debug("%s", i18n.T("log.updater_no_update", "Current", req.CurrentVersion))
 		return nil, nil
 	}
 
 	assets := asReleaseAssetsCNB(rel.Assets)
 	idx := m.assetMatcher(req, assets)
 	if idx < 0 || idx >= len(assets) {
-		return nil, fmt.Errorf("%s", i18n.T("log.updater_nightly_no_asset", "Tag", rel.TagName, "Platform", req.Platform, "Arch", req.Arch))
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_release_no_asset", "Tag", rel.TagName, "Platform", req.Platform, "Arch", req.Arch, "Assets", assetNamesForError(assets)))
 	}
 	picked := assets[idx]
 	htmlURL := "https://cnb.cool/dtapp/certflow/-/releases/tag/" + rel.TagName
@@ -533,7 +651,7 @@ func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req wailsUpdat
 
 	idx := m.assetMatcher(req, assets)
 	if idx < 0 || idx >= len(assets) {
-		return nil, fmt.Errorf("%s", i18n.T("log.updater_nightly_no_asset", "Tag", tag, "Platform", req.Platform, "Arch", req.Arch))
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_release_no_asset", "Tag", tag, "Platform", req.Platform, "Arch", req.Arch, "Assets", assetNamesForError(assets)))
 	}
 	picked := assets[idx]
 
@@ -691,7 +809,12 @@ func ftypeOfLocal(name string) string {
 // 下载前均先尝试对应的 dl-stats 下载中转，失败后回退同源原始地址。
 func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release, dst io.Writer, onProgress func(written, total int64)) error {
 	if rel == nil || rel.Metadata == nil {
-		return fmt.Errorf("%s", i18n.T("log.updater_release_missing_metadata"))
+		version, file := "", ""
+		if rel != nil {
+			version = rel.Version
+			file = rel.Artifact.Filename
+		}
+		return fmt.Errorf("%s", i18n.T("log.updater_release_missing_metadata", "Version", version, "File", file))
 	}
 
 	tag, _ := rel.Metadata["github.release.tag"].(string)
@@ -732,6 +855,8 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release
 
 	// errUpdaterDstWrite 表示写入框架提供的目标流失败。此时 dst 中可能已有半包数据，
 	// 且框架在同一条流上叠加了 sha256，无法回退，必须终止而不是切换到下一个源。
+	var tried []string
+	var lastErr error
 	for _, c := range candidates {
 		logging.Debug("%s", i18n.T("log.updater_source_download", "Source", c.source, "URL", c.url))
 		if err := m.downloadFrom(ctx, c.url, rel, dst, onProgress); err != nil {
@@ -739,12 +864,17 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release
 			if errors.Is(err, errUpdaterDstWrite) {
 				return err
 			}
+			tried = append(tried, c.source)
+			lastErr = err
 			continue
 		}
 		return nil
 	}
-	// 所有下载源均失败。
-	return fmt.Errorf("%s", i18n.T("log.updater_download_all_failed"))
+	if len(candidates) == 0 {
+		return fmt.Errorf("%s", i18n.T("log.updater_no_download_url", "Version", rel.Version, "File", file))
+	}
+	// 所有下载源均失败：带上尝试过的源与最后一次错误，便于定位是网络、鉴权还是资产缺失。
+	return fmt.Errorf("%s", i18n.T("log.updater_download_all_failed", "Sources", strings.Join(tried, ", "), "LastError", lastErr))
 }
 
 // buildURL 将模板中的占位符替换为实际值。
@@ -778,7 +908,7 @@ func (m *mirrorProvider) downloadFrom(ctx context.Context, urlStr string, rel *w
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%s", i18n.T("log.updater_http_status", "Status", resp.StatusCode))
+		return fmt.Errorf("%s", i18n.T("log.updater_http_status", "Status", resp.StatusCode, "URL", urlStr))
 	}
 
 	tmp, err := os.CreateTemp("", "certflow-update-*.part")
@@ -923,7 +1053,7 @@ func (m *mirrorProvider) fetchText(ctx context.Context, urlStr string) ([]byte, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%s", i18n.T("log.updater_http_status", "Status", resp.StatusCode))
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_http_status", "Status", resp.StatusCode, "URL", urlStr))
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }

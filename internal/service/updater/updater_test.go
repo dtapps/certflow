@@ -52,13 +52,18 @@ func newTestMirrorProvider(t *testing.T, cnbToken string, prerelease bool, trans
 func TestCheckFallsBackToGitHubWhenRepoSourceEmpty(t *testing.T) {
 	withRepoSource(t, "")
 	provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Host != "api.github.test" {
-			t.Fatalf("unexpected update source: %s", req.URL)
+		switch req.URL.Host {
+		case "api.github.test":
+			return testHTTPResponse(http.StatusOK, `{
+				"tag_name":"v2.0.0",
+				"assets":[{"name":"updater-darwin-arm64.zip","size":4,"url":"https://github.com/dtapps/certflow/download/updater-darwin-arm64.zip"}]
+			}`), nil
+		case "github.com":
+			// 校验侧车文件：SHA256SUMS 中目标资产的摘要。
+			return testHTTPResponse(http.StatusOK, "abcd  updater-darwin-arm64.zip\n"), nil
 		}
-		return testHTTPResponse(http.StatusOK, `{
-			"tag_name":"v2.0.0",
-			"assets":[{"name":"updater-darwin-arm64.zip","size":4,"url":"https://github.com/dtapps/certflow/download/updater-darwin-arm64.zip"}]
-		}`), nil
+		t.Fatalf("unexpected update source: %s", req.URL)
+		return nil, nil
 	}))
 
 	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
@@ -158,5 +163,45 @@ func TestPickNewestCNBRelease(t *testing.T) {
 	}
 	if _, ok := pickNewestCNBRelease(rels, "3.0.0", false); ok {
 		t.Fatal("expected no newer stable release")
+	}
+}
+
+func TestCheckGitHubNoUpdateWhenNotNewer(t *testing.T) {
+	withRepoSource(t, "")
+	provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return testHTTPResponse(http.StatusOK, `{
+			"tag_name":"v1.0.0",
+			"assets":[{"name":"updater-darwin-arm64.zip","size":4}]
+		}`), nil
+	}))
+
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if rel != nil {
+		t.Fatalf("同版本不应提示更新: %#v", rel)
+	}
+}
+
+func TestCheckGitHubPrereleaseSkipsNightly(t *testing.T) {
+	withRepoSource(t, "")
+	provider := newTestMirrorProvider(t, "", true, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "api.github.test" {
+			// SHA256SUMS 侧车：不存在，走降级跳过校验。
+			return testHTTPResponse(http.StatusNotFound, ""), nil
+		}
+		return testHTTPResponse(http.StatusOK, `[
+			{"tag_name":"v2.0.0-nightly.20260101","prerelease":true,"assets":[{"name":"updater-darwin-arm64.zip","size":4}]},
+			{"tag_name":"v2.0.0-beta.2","prerelease":true,"assets":[{"name":"updater-darwin-arm64.zip","size":4}]}
+		]`), nil
+	}))
+
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if rel == nil || rel.Version != "2.0.0-beta.2" {
+		t.Fatalf("预发布通道应选非 nightly 的最高版本: %#v", rel)
 	}
 }

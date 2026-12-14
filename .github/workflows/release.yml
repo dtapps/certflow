@@ -224,6 +224,21 @@ jobs:
       #                  release/CertFlow-<RawVersion>-<os>-<arch>.<ext>，并生成 dist/SHA256SUMS。
       # VERSION / REPO_SOURCE 也走 env：Makefile 用 `VERSION ?=` 与 $(REPO_SOURCE) 读取，
       # 环境变量即可生效（仓库的 .env 已被 gitignore，CI 工作区里不存在，不会覆盖）。
+      # 签名私钥不入库（见 .gitignore 的 signing/ 段），构建前用 Secrets 里的 Base64 还原。
+      - name: 恢复签名密钥
+        shell: bash
+        env:
+          WINDOWS_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          LINUX_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p signing
+
+          printf '%s' "$WINDOWS_PFX" | base64 --decode > signing/windows.pfx
+          printf '%s' "$LINUX_KEY" | base64 --decode > signing/linux-private-key.asc
+
+          chmod 600 signing/windows.pfx signing/linux-private-key.asc
+
       - name: Wake 打包并复制到 release/
         shell: bash
         env:
@@ -236,6 +251,9 @@ jobs:
           # 匿名使用统计（PostHog）：构建时经 -ldflags 注入；未配置则为空，不产生上报。
           POSTHOG_TOKEN: ${{ secrets.POSTHOG_TOKEN }}
           POSTHOG_PROJECT_ID: ${{ secrets.POSTHOG_PROJECT_ID }}
+          # 签名密码：wails.yaml 的 signing.credential 按变量名读取
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+          LINUX_SIGNING_PASSPHRASE: ${{ secrets.LINUX_SIGNING_PASSPHRASE }}
         run: make goreleaser-release
 
       # goreleaser 已按 checksum.extra_files 生成 dist/SHA256SUMS；release/ 才是发布目录，这里搬进来。
