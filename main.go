@@ -377,21 +377,40 @@ func main() {
 
 	settingsSvc.SetUpdater(app.Updater)
 
+	// 系统原生标题栏：窗口装饰交给操作系统，标题栏配色跟随应用主题。
+	// macOS / Windows 在创建时按持久化主题指定外观（auto 交给系统跟随），
+	// 运行期主题切换由前端调用 SystemService.SetWindowAppearance 动态调整。
+	macAppearance := application.DefaultAppearance
+	windowsTheme := application.SystemDefault
+	switch settings.Theme {
+	case "dark":
+		macAppearance = application.NSAppearanceNameDarkAqua
+		windowsTheme = application.Dark
+	case "light":
+		macAppearance = application.NSAppearanceNameAqua
+		windowsTheme = application.Light
+	}
+	appDarkMode.Store(settings.Theme == "dark" || (settings.Theme != "light" && app.Env.IsDarkMode()))
+	// 背景色与前端 App.vue 保持一致，避免原生标题栏与页面内容出现色差。
+	backgroundColour := application.NewRGB(0xff, 0xff, 0xff)
+	if appDarkMode.Load() {
+		backgroundColour = application.NewRGB(0x1a, 0x1a, 0x2e)
+	}
+
 	// 创建主窗口
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  i18n.T("app.title"),
 		Width:  1280,
 		Height: 800,
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 0,
-			Backdrop:                application.MacBackdropNormal,
-			TitleBar: application.MacTitleBar{
-				AppearsTransparent: true,
-			},
+			Appearance: macAppearance,
 		},
-		BackgroundType: application.BackgroundTypeTransparent,
-		URL:            "/",
-		Frameless:      true,
+		Windows: application.WindowsWindow{
+			Theme: windowsTheme,
+		},
+		BackgroundType:   application.BackgroundTypeSolid,
+		BackgroundColour: backgroundColour,
+		URL:              "/",
 	})
 	mainWindow.OnWindowEvent(wailsEvents.Mac.WebViewDidFinishNavigation, func(event *application.WindowEvent) {
 		mainWindow.Show()

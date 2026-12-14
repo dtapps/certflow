@@ -15,6 +15,7 @@ require (
 	github.com/alibabacloud-go/ga-20191120/v4 v4.0.2
 	github.com/alibabacloud-go/tea v1.5.4
 	github.com/baidubce/bce-sdk-go v0.9.280
+	github.com/ebitengine/purego v0.11.3
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-acme/lego/v5 v5.10.2
 	github.com/go-co-op/gocron/v2 v2.23.2
@@ -23,12 +24,12 @@ require (
 	github.com/google/go-github/v93 v93.0.0
 	github.com/google/uuid v1.6.0
 	github.com/huaweicloud/huaweicloud-sdk-go-v3 v0.1.227
-	github.com/mattn/go-sqlite3 v1.14.54
+	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/nicksnyder/go-i18n/v2 v2.7.0
 	github.com/pquerna/otp v1.5.0
 	github.com/spf13/viper v1.21.0
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/cdn v1.3.173
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.231
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.232
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.230
@@ -85,7 +86,6 @@ require (
 	github.com/coder/websocket v1.8.16 // indirect
 	github.com/dnsimple/dnsimple-go/v10 v10.0.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
 	github.com/go-acme/alidns-20150109/v5 v5.6.1 // indirect

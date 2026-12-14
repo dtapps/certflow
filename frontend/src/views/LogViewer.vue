@@ -10,7 +10,6 @@ import { useThemeStore } from '../stores/theme'
 import { initMessage, showMessage } from '../utils/message'
 import { parseDateTime } from '../utils/format'
 import { copyToClipboard } from '../utils/clipboard'
-import TitleBar from '../components/TitleBar.vue'
 
 const i18nStore = useI18nStore()
 const { t } = i18nStore
@@ -234,8 +233,6 @@ const logFileOptions = computed(() =>
 
 <template>
   <div class="flex flex-col h-screen" :style="pageStyle">
-    <!-- 标题栏 -->
-    <TitleBar />
     <!-- 工具栏 -->
     <div class="flex items-center gap-2 p-3 border-b" :style="toolbarStyle">
       <n-select

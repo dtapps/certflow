@@ -40,13 +40,13 @@ export const useThemeStore = defineStore('theme', () => {
     isDark.value ? baseThemeOverrides : baseThemeOverrides,
   )
 
-  // 同步窗口标题栏背景色
+  // 同步系统标题栏外观（原生标题栏跟随应用明暗主题）
   async function syncWindowAppearance(dark: boolean) {
-    // try {
-    //   await SystemService.SetWindowAppearance(dark)
-    // } catch (e) {
-    //   console.error(t('theme.windowAppearanceFailed'), e)
-    // }
+    try {
+      await SystemService.SetWindowAppearance(dark)
+    } catch (e) {
+      console.error(t('theme.windowAppearanceFailed'), e)
+    }
   }
 
   // 方法

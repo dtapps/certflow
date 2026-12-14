@@ -5,7 +5,6 @@ import { storeToRefs } from 'pinia'
 import { NConfigProvider, NMessageProvider, NDialogProvider, NLayout } from 'naive-ui'
 import { Events } from '@wailsio/runtime'
 import Sidebar from './components/Sidebar.vue'
-import TitleBar from './components/TitleBar.vue'
 import TopBar from './components/TopBar.vue'
 import ActionBar from './components/ActionBar.vue'
 import LoginDialog from './components/LoginDialog.vue'
@@ -103,9 +102,6 @@ const rootStyle = computed(() => ({
     <n-message-provider>
       <n-dialog-provider>
         <div class="app-root">
-          <!-- 标题栏：始终显示 -->
-          <TitleBar :transparent="!isAuthenticated" />
-
           <!-- 登录弹窗 -->
           <LoginDialog v-if="!isAuthenticated" @verified="handleVerified" />
 
@@ -141,7 +137,6 @@ const rootStyle = computed(() => ({
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
   background-color: v-bind('isDark ? "#1a1a2e" : "#ffffff"');
 }
 

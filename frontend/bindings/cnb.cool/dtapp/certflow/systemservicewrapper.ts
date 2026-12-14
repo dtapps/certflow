@@ -80,6 +80,13 @@ export function SetUserAgent(ua: string): $CancellablePromise<void> {
 }
 
 /**
+ * SetWindowAppearance 设置主窗口系统标题栏外观，使其跟随应用明暗主题。
+ */
+export function SetWindowAppearance(isDark: boolean): $CancellablePromise<void> {
+    return $Call.ByID(258278425, isDark);
+}
+
+/**
  * ShowMessage 显示原生对话框（前端调用）
  */
 export function ShowMessage(title: string, message: string, msgType: string): $CancellablePromise<void> {
