@@ -55,19 +55,6 @@ func displayVersion() string {
 // 退出/自更新重启流程可能被卡住（helper 只等父进程 30 秒，超时便放弃替换）。
 var appQuitting atomic.Bool
 
-// formatBuildTime 将构建注入的 UTC RFC3339 时间（如 2006-01-02T15:04:05Z）
-// 解析为本地时区可读格式（2006-01-02 15:04:05）；解析失败则原样返回，空字符串返回"-"。
-func formatBuildTime(raw string) string {
-	if raw == "" {
-		return "-"
-	}
-	t, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return raw
-	}
-	return t.Local().Format("2006-01-02 15:04:05")
-}
-
 func init() {
 	application.RegisterEvent[events.TimePayload](events.EventTime)
 	application.RegisterEvent[events.NotificationPayload](events.EventNotification)
@@ -144,7 +131,7 @@ func main() {
 		}
 	}()
 	defer logging.Global().Close()
-	logging.Info(i18n.T("log.app_starting", "Version", buildinfo.Version, "BuildTime", formatBuildTime(buildinfo.BuildTime), "GitCommit", buildinfo.GitCommit))
+	logging.Info(i18n.T("log.app_starting", "Version", buildinfo.Version, "GitCommit", buildinfo.GitCommit))
 	logging.Info(i18n.T("log.data_dir", "Dir", dataDir))
 
 	// 初始化 HTTP 请求日志（独立日志库 httplog.db，仅 DEBUG 级别记录）
@@ -500,9 +487,6 @@ func main() {
 	helpSubmenu.Add(i18n.T("menu.about")).
 		OnClick(func(ctx *application.Context) {
 			aboutMsg := fmt.Sprintf("CertFlow\n\n%s: %s", i18n.T("settings.about.version"), buildinfo.Version)
-			if buildinfo.BuildTime != "" {
-				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.buildTime"), buildinfo.BuildTime)
-			}
 			if buildinfo.GitCommit != "" {
 				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.gitCommit"), buildinfo.GitCommit)
 			}

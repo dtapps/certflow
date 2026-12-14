@@ -65,23 +65,19 @@ type mirrorProvider struct {
 	repo string
 	// assetMatcher 复用 github provider 的平台匹配逻辑。
 	assetMatcher wailsGithub.AssetMatcher
-	// installedBuildTime 为本机已安装二进制的构建时间（ldflags 注入）。
-	// nightly 时间对比直接用它对比「远端 SHA256SUMS 的 build_time」：
-	// 远端 build_time 不晚于本机 installedBuildTime 即视为已是最新（跳过）。
-	// 为空时（本地 dev 构建 / 未注入 ldflags）无法比对，nightly 检测直接跳过，避免循环更新。
-	installedBuildTime string
 	// installedGitCommit 为本机已安装二进制的 Git 提交（ldflags 注入，短 sha）。
-	// nightly 优先用它对比「远端 SHA256SUMS 的 git_commit」：两者相等即同一份代码，
-	// 直接跳过更新（每日重打同一 commit 不再频繁提示）；不等再退回到 build_time 对比。
-	// 为空时（本地 dev 构建 / 未注入 ldflags）跳过 commit 比对，退化回时间对比。
+	// nightly 用它对比「远端 SHA256SUMS 的 git_commit」：两者相等即同一份代码，
+	// 直接跳过更新（每日重打同一 commit 不再频繁提示）；任一方缺失或不相等以外的
+	// 情况见 checkNightly 内的判定。
+	// 为空时（本地 dev 构建 / 未注入 ldflags）跳过 nightly 对比，避免误判或循环更新。
 	installedGitCommit string
 }
 
 // newMirrorProvider 基于 wailsGithub.Config 创建按构建来源（RepoSource）选源的 Provider。
 // checkClient 用于版本检测（带总超时，避免检测请求挂死）；
 // downloadClient 用于下载升级包（不设总超时，避免大文件被中途掐断）。
-// installedBuildTime / installedGitCommit / cnbToken 均由构建期 -ldflags 注入，不从运行时设置读取。
-func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http.Client, installedBuildTime string, installedGitCommit string, cnbToken string) (*mirrorProvider, error) {
+// installedGitCommit / cnbToken 均由构建期 -ldflags 注入，不从运行时设置读取。
+func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http.Client, installedGitCommit string, cnbToken string) (*mirrorProvider, error) {
 	cfg.HTTPClient = checkClient
 	gh, err := wailsGithub.New(cfg)
 	if err != nil {
@@ -123,7 +119,6 @@ func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http
 		prerelease:         cfg.Prerelease,
 		repo:               cfg.Repository,
 		assetMatcher:       matcher,
-		installedBuildTime: installedBuildTime,
 		installedGitCommit: installedGitCommit,
 	}, nil
 }
@@ -132,7 +127,7 @@ func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http
 // checkClient 用于版本检测（带总超时，避免检测请求挂死）；
 // downloadClient 用于下载升级包（不设总超时，避免大文件被中途掐断）。
 // prerelease 为预发布通道开关，由调用方在每次检测时传入最新用户设置。
-// 仓库、Token、构建时间、Git 提交与 CNB Token 均取自构建期注入（internal/buildinfo），
+// 仓库、Token、Git 提交与 CNB Token 均取自构建期注入（internal/buildinfo），
 // 更新源由 RepoSource 决定，用户不可切换。
 func New(checkClient, downloadClient *http.Client, prerelease bool) (wailsUpdater.Provider, error) {
 	return newMirrorProvider(wailsGithub.Config{
@@ -146,7 +141,7 @@ func New(checkClient, downloadClient *http.Client, prerelease bool) (wailsUpdate
 		// 升级文件统一压缩（Windows/macOS 为 .zip，Linux 为 .tar.gz），内
 		// 含单一二进制，由 updater 下载、校验（SHA256SUMS）后替换自身。
 		AssetMatcher: matchUpdaterAsset,
-	}, checkClient, downloadClient, buildinfo.BuildTime, buildinfo.GitCommit, buildinfo.CnbToken)
+	}, checkClient, downloadClient, buildinfo.GitCommit, buildinfo.CnbToken)
 }
 
 // assetNamesForError 汇总资产名，用于「没有匹配资产」的错误提示里直接展示本次实际产出了什么。
@@ -330,7 +325,7 @@ func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater
 			return nil, githubAPIError(resp, err)
 		}
 		// 预发布通道按 semver 取最高的非草稿、非 nightly 项：nightly 已在 checkNightly 里按
-		// build_time / commit 判定过，这里跳过它，避免 nightly 判定为「已是最新」后又在此被选中。
+		// commit 判定过，这里跳过它，避免 nightly 判定为「已是最新」后又在此被选中。
 		for _, r := range rels {
 			if r == nil || r.GetDraft() || isNightlyTag(r.GetTagName()) {
 				continue
@@ -393,7 +388,7 @@ func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater
 		},
 	}
 	// 与 wails 提供程序一致：从 SHA256SUMS 侧车取摘要用于安装前校验；取不到则降级跳过。
-	if digest, _, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "github"); ok {
+	if digest, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "github"); ok {
 		out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
 	}
 	return out, nil
@@ -579,7 +574,7 @@ func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.Ch
 		}
 	}
 	if out.Verification == nil {
-		if digest, _, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "cnb"); ok {
+		if digest, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "cnb"); ok {
 			out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
 		} else {
 			logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
@@ -689,44 +684,27 @@ func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req wailsUpdat
 			out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
 		}
 	}
-	// 从 SHA256SUMS 注释行读取 build_time 与 git_commit：发布时写入的、带校验保障的基准，
-	// 作为 nightly 对比的权威依据（与 releases API 的 published_at 无关）。
-	// 旧版 SHA256SUMS 无这些行 → 对应零值 → commit 跳过比对、build_time 兜底。
-	_, bt, remoteCommit, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", source)
+	// 从 SHA256SUMS 注释行读取 git_commit：发布时写入的、带校验保障的基准，
+	// 作为 nightly 对比的唯一依据（与 releases API 的 published_at 无关）。
+	// 旧版 SHA256SUMS 无该行 → 空串 → 无法比对，nightly 直接跳过。
+	_, remoteCommit, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", source)
 	if !ok && out.Verification == nil {
 		logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
 	}
 
-	// 优先比对 Git 提交：仅当远端 commit 与本机已装 commit 都存在且相等时，
+	// 比对 Git 提交：远端 commit 与本机已装 commit 都存在且相等时，
 	// 判定为同一份代码直接跳过（每日重打同一 commit 不再频繁提示）。
-	// 其余情况（commit 不等 / commit 缺失）一律退化到 build_time 对比，
-	// 不在此处因 commit 缺失而短路跳过——避免 dev 构建或旧格式 SHA256SUMS 误判。
+	// 任一方缺失（dev 构建 / 旧格式 SHA256SUMS）都无法可靠判定，
+	// 直接跳过 nightly，避免「每次都当新版本」的循环更新或误判。
 	localCommit := strings.TrimSpace(m.installedGitCommit)
-	if remoteCommit != "" && localCommit != "" && remoteCommit == localCommit {
+	if remoteCommit == "" || localCommit == "" {
+		logging.Debug("%s", i18n.T("log.updater_nightly_no_commit"))
+		return nil, nil
+	}
+	if remoteCommit == localCommit {
 		logging.Debug("%s", i18n.T("log.updater_nightly_same_commit", "Commit", localCommit))
 		return nil, nil
 	}
-
-	// 本机已安装二进制的构建时间（ldflags 注入）。为空（dev 构建 / 未注入）则无法比对，
-	// 直接跳过，避免「每次都当新版本」的循环更新。
-	localBuildTime := m.parseInstalled()
-	if localBuildTime.IsZero() {
-		logging.Debug("%s", i18n.T("log.updater_nightly_no_local_build_time"))
-		return nil, nil
-	}
-	// 远端 nightly 的 build_time 不晚于本机已装 build_time → 已是最新，跳过。
-	if bt.IsZero() {
-		// 旧格式 / 解析失败：无法获得可靠 build_time，nightly 不提示更新，避免误判或循环。
-		logging.Debug("%s", i18n.T("log.updater_nightly_no_build_time"))
-		return nil, nil
-	}
-	if !bt.After(localBuildTime) {
-		logging.Debug("%s", i18n.T("log.updater_nightly_skipped", "PublishedAt", bt.Format(time.RFC3339), "BuildTime", localBuildTime.Format(time.RFC3339)))
-		return nil, nil
-	}
-
-	// 以 SHA256SUMS 的 build_time 作为发布时间（前端展示 / 日志统一语义）。
-	out.PublishedAt = bt
 	return out, nil
 }
 
@@ -764,20 +742,6 @@ func asReleaseAssetsCNB(assets []cnbReleaseAsset) []wailsGithub.ReleaseAsset {
 		}
 	}
 	return out
-}
-
-// parseInstalled 解析本机构建时间（ldflags 注入的 ISO 8601 字符串）。
-func (m *mirrorProvider) parseInstalled() time.Time {
-	s := strings.TrimSpace(m.installedBuildTime)
-	if s == "" {
-		return time.Time{}
-	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05Z07:00", "2006-01-02 15:04:05"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
 }
 
 // asReleaseAssetsGitHub 将 go-github SDK 的资产列表转为 wailsGithub.ReleaseAsset，
@@ -971,16 +935,15 @@ func (c *countingReader) Read(p []byte) (int, error) {
 
 // fetchChecksum 从检测时选定的单一源拉取校验侧车文件（如 SHA256SUMS）。
 // 解析出目标资产（rel.Artifact.Filename）的 sha256 摘要，并同时读取 SHA256SUMS 注释行中
-// 发布的 build_time 与 git_commit（均由 CI 写入，作为 nightly 对比的权威基准）。
-// 返回 (摘要, build_time, git_commit, 是否成功)；build_time / git_commit 解析失败时为
-// 零值（time.Time{} / 空串），调用方忽略。
-func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Release, sidecar, source string) ([]byte, time.Time, string, bool) {
+// 发布的 git_commit（由 CI 写入，作为 nightly 对比的权威基准）。
+// 返回 (摘要, git_commit, 是否成功)；git_commit 解析失败时为空串，调用方忽略。
+func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Release, sidecar, source string) ([]byte, string, bool) {
 	// 兜底：rel 缺失不应 panic（否则会拖垮主进程）。
 	// 注意：不能因 rel.Metadata == nil 直接失败——部分 Provider 返回的 Release 不填 Metadata。
 	// 这里统一用 Metadata["github.release.tag"]，取不到时再回退 rel.Version（稳定版 tag 即发布版本号）。
 	if rel == nil {
 		logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
-		return nil, time.Time{}, "", false
+		return nil, "", false
 	}
 	tag, _ := rel.Metadata["github.release.tag"].(string)
 	if tag == "" {
@@ -1010,7 +973,7 @@ func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Re
 	if len(urls) == 0 {
 		// 既无 tag 也无资产 URL，无法拼出任何 CNB 地址，明确记录原因而非静默失败。
 		logging.Warn("%s", i18n.T("log.updater_checksum_no_url", "Tag", tag))
-		return nil, time.Time{}, "", false
+		return nil, "", false
 	}
 
 	for _, u := range urls {
@@ -1025,13 +988,12 @@ func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Re
 			logging.Warn("%s", i18n.T("log.updater_checksum_parse_failed", "URL", u, "Target", target))
 			continue
 		}
-		// 同时从 SHA256SUMS 的注释行读取发布时写入的 build_time 与 git_commit，
+		// 同时从 SHA256SUMS 的注释行读取发布时写入的 git_commit，
 		// 作为 nightly 对比的权威基准（带校验、可靠，不依赖 releases API）。
-		bt := parseChecksumBuildTime(string(body))
 		commit := parseChecksumGitCommit(string(body))
-		return digest, bt, commit, true
+		return digest, commit, true
 	}
-	return nil, time.Time{}, "", false
+	return nil, "", false
 }
 
 // fetchText 从指定 URL 拉取文本内容（用于校验侧车文件与 API 元数据）。
@@ -1081,40 +1043,11 @@ func parseChecksumLine(body, target string) ([]byte, bool) {
 	return nil, false
 }
 
-// parseChecksumBuildTime 从 sha256sum 风格的清单注释行中读取发布时写入的 build_time。
-// CI 生成 SHA256SUMS 时需追加一行：# build_time=2006-01-02T15:04:05Z（UTC，RFC3339）。
-// 该时间作为 nightly 版本时间对比的权威基准（带校验保障，不依赖 releases API 的 published_at）。
-// 未找到或解析失败返回 time.Time{}。
-func parseChecksumBuildTime(body string) time.Time {
-	for line := range strings.SplitSeq(body, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "#") {
-			continue
-		}
-		kv := strings.TrimSpace(strings.TrimPrefix(line, "#"))
-		// 容忍 "# build_time=xxx" 或 "#build_time=xxx"（= 前后可有空格）。
-		if !strings.HasPrefix(kv, "build_time") {
-			continue
-		}
-		rest := strings.TrimPrefix(kv, "build_time")
-		rest = strings.TrimPrefix(rest, "=")
-		rest = strings.TrimSpace(rest)
-		if t, err := time.Parse(time.RFC3339, rest); err == nil {
-			return t
-		}
-		// 容忍带空格/换行的其它写法，再试一次去引号。
-		if t, err := time.Parse(time.RFC3339, strings.Trim(rest, `"`)); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
-}
-
 // parseChecksumGitCommit 从 sha256sum 风格的清单注释行中读取发布时写入的 git_commit（短 sha）。
 // CI 生成 SHA256SUMS 时需追加一行：# git_commit=abc1234。
-// 该提交作为 nightly 版本对比的优先判据（与 build_time 相比，能精确区分「代码是否变化」，
-// 避免每日重打同一 commit 时因时间单调递增而被反复提示更新）。
-// 未找到或解析失败返回空串（调用方退化回 build_time 对比）。
+// 该提交作为 nightly 版本对比的判据（能精确区分「代码是否变化」，
+// 避免每日重打同一 commit 时被反复提示更新）。
+// 未找到或解析失败返回空串（调用方据此跳过 nightly 更新）。
 func parseChecksumGitCommit(body string) string {
 	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimSpace(line)

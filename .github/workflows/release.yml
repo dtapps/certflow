@@ -435,10 +435,6 @@ jobs:
 
           VERSION="${{ needs.prepare.outputs.version }}"
           TAG="${{ needs.prepare.outputs.tag }}"
-          BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          # 将 UTC 构建时间转换为中国时区（UTC+8）用于通知展示，SHA256SUMS 比对仍用原始 UTC。
-          BUILD_TIME_CN=$(date -d "${BUILD_TIME}" -u +'%Y-%m-%d %H:%M:%S' 2>/dev/null)
-          BUILD_TIME_CN="${BUILD_TIME_CN} (UTC+8)"
           REPO="${{ github.repository }}"
           RELEASE_URL="https://github.com/${REPO}/releases/tag/${TAG}"
 
@@ -455,7 +451,6 @@ jobs:
           COMMIT_URL="https://github.com/${{ github.repository }}/commit/${COMMIT_SHA}"
           DESP="**版本**: \`${VERSION}\`  "$'\n'
           DESP="${DESP}**渠道**: ${CHANNEL}（${VERSION_TYPE}）  "$'\n'
-          DESP="${DESP}**构建时间**: ${BUILD_TIME_CN}  "$'\n'
           DESP="${DESP}**Git 提交**: [${COMMIT_SHORT}](${COMMIT_URL})  "$'\n'
           DESP="${DESP}**GitHub Release**: [${TAG}](${RELEASE_URL})  "$'\n'
 

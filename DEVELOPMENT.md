@@ -229,7 +229,6 @@ make build VERSION=1.0.0
 注入的变量（`main.go`）：
 
 - `currentVersion` — 版本号（默认 `dev`）
-- `buildTime` — 构建时间（UTC）
 - `gitCommit` — Git 短提交 ID
 - `githubToken` — 自更新用的 GitHub Token（CI 注入，本地为空）
 

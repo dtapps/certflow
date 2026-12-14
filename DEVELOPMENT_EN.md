@@ -228,7 +228,6 @@ make build VERSION=1.0.0
 Injected variables (`main.go`):
 
 - `currentVersion` — Version string (default `dev`)
-- `buildTime` — Build timestamp (UTC)
 - `gitCommit` — Git short commit hash
 - `githubToken` — GitHub token for the updater (injected by CI; empty locally)
 

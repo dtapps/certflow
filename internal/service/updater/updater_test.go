@@ -42,7 +42,7 @@ func newTestMirrorProvider(t *testing.T, cnbToken string, prerelease bool, trans
 		Repository: "dtapps/certflow",
 		BaseURL:    "https://api.github.test",
 		Prerelease: prerelease,
-	}, client, client, "2026-01-01T00:00:00Z", "abc1234", cnbToken)
+	}, client, client, "abc1234", cnbToken)
 	if err != nil {
 		t.Fatalf("newMirrorProvider: %v", err)
 	}

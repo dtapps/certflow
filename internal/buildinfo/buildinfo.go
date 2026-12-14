@@ -4,14 +4,11 @@ package buildinfo
 
 // 以下变量由打包时注入：
 //
-//	-X cnb.cool/dtapp/certflow/internal/buildinfo.BuildTime=2026-08-06T12:00:00Z
 //	-X cnb.cool/dtapp/certflow/internal/buildinfo.RepoSource=cnb
 //	-X cnb.cool/dtapp/certflow/internal/buildinfo.GithubToken=xxx
 //	-X cnb.cool/dtapp/certflow/internal/buildinfo.CnbToken=xxx
 //	-X cnb.cool/dtapp/certflow/internal/buildinfo.GitCommit=abc1234
 var (
-	// BuildTime 构建时间（UTC，RFC3339，如 2026-08-06T12:00:00Z）。
-	BuildTime = ""
 	// RepoSource 构建来源，标识当前二进制由哪个平台构建发布："github" / "cnb"。
 	// 空字符串表示未注入（本地 dev），此时升级渠道回退到 GitHub。
 	RepoSource = ""

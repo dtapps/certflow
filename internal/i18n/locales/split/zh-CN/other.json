@@ -8,7 +8,6 @@
   "menu.checkUpdate": "检查更新…",
   "menu.help": "帮助",
   "menu.settings": "设置",
-  "settings.about.buildTime": "构建时间",
   "settings.about.gitCommit": "Git 提交",
   "settings.about.version": "版本",
   "settings.autostart.enabled": "开机自启动",
