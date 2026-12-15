@@ -841,6 +841,8 @@
   "settings.autostart.enabled.desc": "Automatically start CertFlow when you log in",
   "settings.autostart.getStatusFailed": "Failed to get autostart status:",
   "settings.autostart.setFailed": "Failed to set autostart:",
+  "settings.autostart.silentStart": "Silent Start",
+  "settings.autostart.silentStart.desc": "Do not open the window on startup; run in the system tray only",
   "settings.autostart.title": "Startup Settings",
   "settings.data.export": "Export Data",
   "settings.data.export.desc": "Back up all business data (certificates, deploy credentials, monitors, etc.) into a single file",

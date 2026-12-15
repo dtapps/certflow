@@ -146,6 +146,11 @@ export interface Settings {
     "auto_restart": boolean;
 
     /**
+     * 静默启动：开机自启时不自动显示主窗口，仅驻留托盘
+     */
+    "silent_start": boolean;
+
+    /**
      * DNS 解析配置列表
      */
     "dns_configs": DNSConfig[] | null;

@@ -967,6 +967,8 @@
   "settings.autostart.enabled.desc": "登录系统时自动启动 CertFlow",
   "settings.autostart.getStatusFailed": "获取开机自启状态失败:",
   "settings.autostart.setFailed": "设置开机自启失败:",
+  "settings.autostart.silentStart": "静默启动",
+  "settings.autostart.silentStart.desc": "启动时不自动打开界面，仅在托盘后台运行",
   "settings.autostart.title": "启动设置",
   "settings.data.export": "导出数据",
   "settings.data.export.desc": "将全部业务数据（证书、部署凭证、监控记录等）备份为单个文件",

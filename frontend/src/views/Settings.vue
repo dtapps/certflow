@@ -56,6 +56,7 @@ const defaultSettings: SafeSettings = {
   prerelease: false,
   update_check_interval: 0,
   auto_restart: false,
+  silent_start: false,
   dns_configs: [],
   proxy: { enabled: false, protocol: 'http', host: '', port: 8080 },
   log: { level: 'INFO', max_mb: 10, max_backups: 5 },
@@ -627,6 +628,12 @@ onMounted(async () => {
             <div class="flex items-center gap-3">
               <n-switch v-model:value="autostartEnabled" />
               <span class="text-sm opacity-60">{{ t('settings.autostart.enabled.desc') }}</span>
+            </div>
+          </n-form-item>
+          <n-form-item :label="t('settings.autostart.silentStart')">
+            <div class="flex items-center gap-3">
+              <n-switch v-model:value="settings.silent_start" />
+              <span class="text-sm opacity-60">{{ t('settings.autostart.silentStart.desc') }}</span>
             </div>
           </n-form-item>
         </n-form>

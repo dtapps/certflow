@@ -57,6 +57,7 @@ type Settings struct {
 	Prerelease           bool        `json:"prerelease" mapstructure:"prerelease"`                           // 是否检查预发布版本
 	UpdateCheckInterval  int         `json:"update_check_interval" mapstructure:"update_check_interval"`     // 自动检查更新间隔（小时，0 表示关闭，仅在启动时检查一次）
 	AutoRestart          bool        `json:"auto_restart" mapstructure:"auto_restart"`                       // 更新安装完成后是否自动重启应用
+	SilentStart          bool        `json:"silent_start" mapstructure:"silent_start"`                       // 静默启动：开机自启时不自动显示主窗口，仅驻留托盘
 	DNSConfigs           []DNSConfig `json:"dns_configs" mapstructure:"dns_configs"`                         // DNS 解析配置列表
 	Proxy                ProxyConfig `json:"proxy" mapstructure:"proxy"`                                     // 代理配置
 	Log                  LogConfig   `json:"log" mapstructure:"log"`                                         // 日志配置
@@ -161,6 +162,7 @@ func DefaultSettings() Settings {
 			Host:     "",
 			Port:     8080,
 		},
+		SilentStart: false,
 		Log: LogConfig{
 			Level:      "INFO",
 			MaxMB:      10,
@@ -258,6 +260,7 @@ func (s *Service) setDefaults() {
 	s.v.SetDefault("prerelease", def.Prerelease)
 	s.v.SetDefault("update_check_interval", def.UpdateCheckInterval)
 	s.v.SetDefault("auto_restart", def.AutoRestart)
+	s.v.SetDefault("silent_start", def.SilentStart)
 	s.v.SetDefault("dns_configs", def.DNSConfigs)
 	s.v.SetDefault("proxy", def.Proxy)
 	s.v.SetDefault("log", def.Log)
@@ -353,6 +356,7 @@ func (s *Service) writeConfig() error {
 	v.Set("prerelease", s.settings.Prerelease)
 	v.Set("update_check_interval", s.settings.UpdateCheckInterval)
 	v.Set("auto_restart", s.settings.AutoRestart)
+	v.Set("silent_start", s.settings.SilentStart)
 	v.Set("dns_configs", s.settings.DNSConfigs)
 	v.Set("proxy", s.settings.Proxy)
 	v.Set("log", s.settings.Log)
