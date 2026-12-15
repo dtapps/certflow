@@ -233,6 +233,7 @@ func setReleaseSource(rel *wailsUpdater.Release, source string) {
 // Check 按构建来源（RepoSource）选定的更新源检测版本，不跨源回退。
 func (m *mirrorProvider) Check(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
 	source := m.selectedSource()
+	logging.Debug("%s", i18n.T("log.updater_source_selected", "RepoSource", buildinfo.RepoSource, "Source", source))
 	if source == "cnb" && m.cnbToken == "" {
 		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_token_required"))
 	}

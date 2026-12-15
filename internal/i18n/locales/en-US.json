@@ -688,6 +688,7 @@
   "log.updater_restart_skipped": "Update staged, but restart after update is disabled; waiting for a manual restart",
   "log.updater_source_download": "Downloading update: source={{.Source}} url={{.URL}}",
   "log.updater_source_failed": "Update source failed, trying next: source={{.Source}} error={{.Error}}",
+  "log.updater_source_selected": "Update source selected: build RepoSource={{.RepoSource}}, this check and download use {{.Source}} source",
   "log.wait_dns_challenge": "Waiting for DNS challenge info...",
   "menu.about": "About CertFlow",
   "menu.app": "App",
