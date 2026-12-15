@@ -38,6 +38,13 @@ export function SaveSettings(input: settings$0.Settings): $CancellablePromise<vo
     return $Call.ByID(524082881, input);
 }
 
+/**
+ * SetLocaleChangedCallback 注册语言变化回调（main.go 注入托盘菜单重建）。
+ */
+export function SetLocaleChangedCallback(fn: any): $CancellablePromise<void> {
+    return $Call.ByID(3589493032, fn);
+}
+
 export function SetUpdater(u: updater$0.Updater | null): $CancellablePromise<void> {
     return $Call.ByID(4284733076, u);
 }

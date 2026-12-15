@@ -15,11 +15,18 @@ import (
 type SettingsServiceWrapper struct {
 	settingsService *settings.Service
 	updater         *updater.Updater
+	// onLocaleChanged 在界面语言真正变化时回调，用于重建文案为静态值的托盘菜单。
+	onLocaleChanged func()
 }
 
 // NewSettingsServiceWrapper 创建新的设置服务包装器
 func NewSettingsServiceWrapper(settingsService *settings.Service) *SettingsServiceWrapper {
 	return &SettingsServiceWrapper{settingsService: settingsService}
+}
+
+// SetLocaleChangedCallback 注册语言变化回调（main.go 注入托盘菜单重建）。
+func (s *SettingsServiceWrapper) SetLocaleChangedCallback(fn func()) {
+	s.onLocaleChanged = fn
 }
 
 // GetSettings 获取当前设置
@@ -53,11 +60,16 @@ func (s *SettingsServiceWrapper) SaveSettings(input settings.Settings) error {
 	if input.Log.Level != "" {
 		logging.Global().SetLevel(logging.ParseLevel(input.Log.Level))
 	}
-	// 同步语言设置到后端 i18n
+	// 同步语言设置到后端 i18n；托盘菜单文案在构建时求值，实际语言真变了就重建。
+	oldLocale := i18n.GetLocale()
 	i18n.SetLocale(input.Language)
+	localeChanged := i18n.GetLocale() != oldLocale
 	if err := s.settingsService.Save(input); err != nil {
 		logging.Error(i18n.T("log.settings_save_failed", "Error", err))
 		return err
+	}
+	if localeChanged && s.onLocaleChanged != nil {
+		s.onLocaleChanged()
 	}
 	return nil
 }

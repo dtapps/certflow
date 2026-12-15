@@ -107,8 +107,13 @@ func main() {
 
 	// 运行时语言切换：前端保存设置（含语言）后，文件监控触发 OnChange，
 	// 同步后端 i18n 语言环境，使后端返回的错误/日志文案跟随界面语言变化。
+	// 托盘菜单在 systraySvc 创建后才就绪，故用函数变量延迟绑定其重建回调。
+	var refreshTrayMenuOnLocale func()
 	settingsService.OnChange(func(s settings.Settings) {
 		i18n.SetLocale(s.Language)
+		if refreshTrayMenuOnLocale != nil {
+			refreshTrayMenuOnLocale()
+		}
 	})
 
 	// 初始化日志系统（必须在数据库和调度器之前）
@@ -428,6 +433,11 @@ func main() {
 	// 注入设置与开机自启服务：托盘菜单里的「预发布版更新」「开机自启」复选框需要读写
 	systraySvc.setSettingsService(settingsService)
 	systraySvc.setAutostartService(autostartSvc)
+
+	// 语言切换后重建托盘菜单：菜单文案在 buildMenu 时经 i18n.T 求值，需重新构建才会跟随新语言。
+	// 两条路径都覆盖：前端 SaveSettings 回调 + 外部改配置文件的 OnChange。
+	settingsSvc.SetLocaleChangedCallback(systraySvc.RefreshMenu)
+	refreshTrayMenuOnLocale = systraySvc.RefreshMenu
 
 	// 设置系统服务的主窗口引用
 	systemSvc.setMainWindow(mainWindow)
