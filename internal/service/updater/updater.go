@@ -47,6 +47,10 @@ const (
 	// nightlyTagMarker 是 nightly 预发布 tag 的固定片段，如 v1.2.4-nightly.20260101。
 	// nightly 每天一个新 tag，没有固定名字，更新器按这个片段从 Release 列表里挑最新的。
 	nightlyTagMarker = "-nightly."
+
+	// updaterBranch 更新只接受以此分支为发布目标的 Release
+	// （GitHub target_commitish / CNB tag_commitish），其他分支一律不参与候选。
+	updaterBranch = "main"
 )
 
 // mirrorProvider 包装 wailsGithub.Provider，并按构建来源选择 GitHub 或 CNB。
@@ -308,49 +312,47 @@ func githubAPIError(resp *ghSDK.Response, err error) error {
 }
 
 // checkStableGitHub 通过 go-github SDK 取稳定版 Release 并挑选升级载荷。
-// 预发布开关打开时取 releases 列表首个非草稿项（与 wails 提供程序语义一致），否则取
-// releases/latest；没有匹配载荷时报错会带上本次实际资产清单，而不是只说「没有资产」。
+// 只接受 main 分支发布的 Release（target_commitish == main），其他分支一律不参与候选；
+// 预发布开关关闭时仅稳定版参与，打开时 rc/beta/nightly 等 semver 预发布也参与（nightly
+// 已在 checkNightly 里按 commit 判定过，这里跳过，避免判定为「已是最新」后又在此被选中）。
+// 稳定版也走 releases 列表而非 releases/latest：后者按 GitHub 标记的 latest 返回，
+// 若该 Release 非 main 分支会直接漏选更低的 main 版本，违反「只用 main」的约束。
+// 没有匹配载荷时报错会带上本次实际资产清单，而不是只说「没有资产」。
 func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
 	owner, repo, ok := splitRepo(m.repo)
 	if !ok {
 		return nil, nil
 	}
 
+	rels, resp, err := m.ghClient.Repositories.ListReleases(ctx, owner, repo, &ghSDK.ListOptions{PerPage: 30})
+	if err != nil {
+		if resp != nil && resp.Response != nil && resp.StatusCode == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, githubAPIError(resp, err)
+	}
+	// 候选取 semver 最高且大于当前版本的非草稿项，且必须是 main 分支发布。
 	var rel *ghSDK.RepositoryRelease
-	if m.prerelease {
-		rels, resp, err := m.ghClient.Repositories.ListReleases(ctx, owner, repo, &ghSDK.ListOptions{PerPage: 30})
-		if err != nil {
-			if resp != nil && resp.Response != nil && resp.StatusCode == http.StatusNotFound {
-				return nil, nil
-			}
-			return nil, githubAPIError(resp, err)
+	for _, r := range rels {
+		if r == nil || r.GetDraft() || isNightlyTag(r.GetTagName()) {
+			continue
 		}
-		// 预发布通道按 semver 取最高的非草稿、非 nightly 项：nightly 已在 checkNightly 里按
-		// commit 判定过，这里跳过它，避免 nightly 判定为「已是最新」后又在此被选中。
-		for _, r := range rels {
-			if r == nil || r.GetDraft() || isNightlyTag(r.GetTagName()) {
-				continue
-			}
-			tag := canonicalSemver(r.GetTagName())
-			if !semver.IsValid(tag) || semver.Compare(tag, canonicalSemver(req.CurrentVersion)) <= 0 {
-				continue
-			}
-			if rel == nil || semver.Compare(tag, canonicalSemver(rel.GetTagName())) > 0 {
-				rel = r
-			}
+		if r.GetTargetCommitish() != updaterBranch {
+			continue
 		}
-	} else {
-		latest, resp, err := m.ghClient.Repositories.GetLatestRelease(ctx, owner, repo)
-		if err != nil {
-			if resp != nil && resp.Response != nil && resp.StatusCode == http.StatusNotFound {
-				return nil, nil
-			}
-			return nil, githubAPIError(resp, err)
+		if !m.prerelease && r.GetPrerelease() {
+			continue
 		}
-		rel = latest
+		tag := canonicalSemver(r.GetTagName())
+		if !semver.IsValid(tag) || semver.Compare(tag, canonicalSemver(req.CurrentVersion)) <= 0 {
+			continue
+		}
+		if rel == nil || semver.Compare(tag, canonicalSemver(rel.GetTagName())) > 0 {
+			rel = r
+		}
 	}
 	// 没有任何可用 Release（或都不高于当前版本）→ 无更新。
-	if rel == nil || rel.GetDraft() {
+	if rel == nil {
 		return nil, nil
 	}
 
@@ -413,10 +415,14 @@ func releasePublishedAt(rel *ghSDK.RepositoryRelease) time.Time {
 }
 
 // pickNewestNightlyGitHub 返回列表中最新的非草稿 nightly。
+// 只接受 main 分支发布的夜夜版（target_commitish == main），其他分支一律不参与候选。
 // GitHub 的 releases 列表按发布时间倒序，遇到第一个匹配项即最新。
 func pickNewestNightlyGitHub(rels []*ghSDK.RepositoryRelease) (*ghSDK.RepositoryRelease, bool) {
 	for _, rel := range rels {
 		if rel == nil || rel.GetDraft() {
+			continue
+		}
+		if rel.GetTargetCommitish() != updaterBranch {
 			continue
 		}
 		if isNightlyTag(rel.GetTagName()) {
@@ -506,13 +512,14 @@ func asCNBReleases(rels []*api.Release) []cnbRelease {
 			})
 		}
 		out = append(out, cnbRelease{
-			TagName:     rel.TagName,
-			Name:        rel.Name,
-			Body:        rel.Body,
-			Prerelease:  rel.Prerelease,
-			Draft:       rel.Draft,
-			PublishedAt: parseCNBTime(rel.PublishedAt),
-			Assets:      assets,
+			TagName:      rel.TagName,
+			TagCommitish: rel.TagCommitish,
+			Name:         rel.Name,
+			Body:         rel.Body,
+			Prerelease:   rel.Prerelease,
+			Draft:        rel.Draft,
+			PublishedAt:  parseCNBTime(rel.PublishedAt),
+			Assets:       assets,
 		})
 	}
 	return out
@@ -599,6 +606,10 @@ func pickNewestCNBRelease(rels []cnbRelease, currentVersion string, includePrere
 	var best cnbRelease
 	found := false
 	for _, rel := range rels {
+		// 只接受 main 分支发布的 Release（tag_commitish == main），其他分支一律不参与候选。
+		if rel.TagCommitish != updaterBranch {
+			continue
+		}
 		tag := canonicalSemver(rel.TagName)
 		if rel.Draft || (!includePrerelease && rel.Prerelease) || isNightlyTag(rel.TagName) || !semver.IsValid(tag) {
 			continue
@@ -620,6 +631,10 @@ func pickNewestNightlyCNB(rels []cnbRelease) (cnbRelease, bool) {
 	var best cnbRelease
 	found := false
 	for _, rel := range rels {
+		// 只接受 main 分支发布的 nightly（tag_commitish == main），其他分支一律不参与候选。
+		if rel.TagCommitish != updaterBranch {
+			continue
+		}
 		if rel.Draft || !isNightlyTag(rel.TagName) {
 			continue
 		}
@@ -712,13 +727,14 @@ func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req wailsUpdat
 // cnbRelease / cnbReleaseAsset 是 CNB Release 的更新器内部结构（由 go-cnb SDK 转换而来）。
 // 与 GitHub 结构基本一致，但 asset.id 为字符串、且资产自带 hash_value（sha256）。
 type cnbRelease struct {
-	TagName     string
-	Name        string
-	Body        string
-	Prerelease  bool
-	Draft       bool
-	PublishedAt time.Time
-	Assets      []cnbReleaseAsset
+	TagName      string
+	TagCommitish string
+	Name         string
+	Body         string
+	Prerelease   bool
+	Draft        bool
+	PublishedAt  time.Time
+	Assets       []cnbReleaseAsset
 }
 
 type cnbReleaseAsset struct {
