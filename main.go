@@ -383,6 +383,7 @@ func main() {
 		windowsTheme = application.Light
 	}
 	appDarkMode.Store(settings.Theme == "dark" || (settings.Theme != "light" && app.Env.IsDarkMode()))
+	appThemeAuto.Store(settings.Theme != "dark" && settings.Theme != "light")
 	// 背景色与前端 App.vue 保持一致，避免原生标题栏与页面内容出现色差。
 	backgroundColour := application.NewRGB(0xff, 0xff, 0xff)
 	if appDarkMode.Load() {

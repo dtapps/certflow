@@ -121,9 +121,11 @@ func (s *SystemServiceWrapper) Quit() error {
 }
 
 // SetWindowAppearance 设置主窗口系统标题栏外观，使其跟随应用明暗主题。
-func (s *SystemServiceWrapper) SetWindowAppearance(isDark bool) {
-	logging.Debug("%s: isDark=%v", i18n.T("log.set_window_appearance"), isDark)
+// isAuto 为 true 表示当前为跟随系统主题模式，此时不固定标题栏外观，交由系统自动切换。
+func (s *SystemServiceWrapper) SetWindowAppearance(isDark bool, isAuto bool) {
+	logging.Debug("%s: isDark=%v isAuto=%v", i18n.T("log.set_window_appearance"), isDark, isAuto)
 	appDarkMode.Store(isDark)
+	appThemeAuto.Store(isAuto)
 	if s.mainWindow == nil {
 		logging.Warn("%s", i18n.T("log.main_window_nil"))
 		return

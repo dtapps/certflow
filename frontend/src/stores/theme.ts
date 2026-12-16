@@ -41,9 +41,10 @@ export const useThemeStore = defineStore('theme', () => {
   )
 
   // 同步系统标题栏外观（原生标题栏跟随应用明暗主题）
+  // 跟随模式下同时告知后端，交由操作系统自动切换标题栏外观。
   async function syncWindowAppearance(dark: boolean) {
     try {
-      await SystemService.SetWindowAppearance(dark)
+      await SystemService.SetWindowAppearance(dark, theme.value === 'auto')
     } catch (e) {
       console.error(t('theme.windowAppearanceFailed'), e)
     }
@@ -65,9 +66,11 @@ export const useThemeStore = defineStore('theme', () => {
     syncWindowAppearance(isDark.value)
   }
 
-  // 监听 isDark 变化，同步窗口外观
-  watch(isDark, (val) => {
-    syncWindowAppearance(val)
+  // 监听主题模式与明暗变化，同步窗口外观。
+  // 仅监听 isDark 会漏掉「深色 -> 跟随」这类模式切换（此时 isDark 可能不变），
+  // 导致后端仍停留在固定外观，标题栏无法恢复跟随系统。
+  watch([theme, isDark], ([, dark]) => {
+    syncWindowAppearance(dark)
   })
 
   // 跨窗口同步：监听 localStorage 变化

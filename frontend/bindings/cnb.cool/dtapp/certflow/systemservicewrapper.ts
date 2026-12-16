@@ -81,9 +81,10 @@ export function SetUserAgent(ua: string): $CancellablePromise<void> {
 
 /**
  * SetWindowAppearance 设置主窗口系统标题栏外观，使其跟随应用明暗主题。
+ * isAuto 为 true 表示当前为跟随系统主题模式，此时不固定标题栏外观，交由系统自动切换。
  */
-export function SetWindowAppearance(isDark: boolean): $CancellablePromise<void> {
-    return $Call.ByID(258278425, isDark);
+export function SetWindowAppearance(isDark: boolean, isAuto: boolean): $CancellablePromise<void> {
+    return $Call.ByID(258278425, isDark, isAuto);
 }
 
 /**

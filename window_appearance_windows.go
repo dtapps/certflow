@@ -10,7 +10,8 @@ import (
 )
 
 // setNativeWindowAppearance 通过 DWM 设置 Windows 系统标题栏的明暗外观。
-func setNativeWindowAppearance(nativeWindow unsafe.Pointer, dark bool) {
+// Windows 跟随系统主题仍按当前明暗显式设置标题栏（系统主题变化时由前端事件回传更新）。
+func setNativeWindowAppearance(nativeWindow unsafe.Pointer, dark bool, _ bool) {
 	if nativeWindow == nil {
 		return
 	}
