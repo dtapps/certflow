@@ -391,7 +391,7 @@ func main() {
 	}
 
 	// 创建主窗口
-	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
+	mainWindow = app.Window.NewWithOptions(nativeWindowOptions(application.WebviewWindowOptions{
 		Title:  i18n.T("app.title"),
 		Width:  1280,
 		Height: 800,
@@ -406,7 +406,7 @@ func main() {
 		URL:              "/",
 		// 静默启动：窗口创建时即隐藏，仅驻留托盘；用户点托盘/Dock 图标再唤出。
 		Hidden: settings.SilentStart,
-	})
+	}))
 	mainWindow.OnWindowEvent(wailsEvents.Mac.WebViewDidFinishNavigation, func(event *application.WindowEvent) {
 		// 静默启动下页面加载完成也不自动弹出窗口；托盘与单实例回调仍可主动唤出。
 		if settings.SilentStart {

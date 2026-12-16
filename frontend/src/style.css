@@ -65,9 +65,17 @@
     height: 100vh !important;
     margin: 0 !important;
     padding: 0 !important;
+    -webkit-user-select: none !important;
+    user-select: none !important;
+    background: transparent !important;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  [contenteditable=''] {
     -webkit-user-select: text !important;
     user-select: text !important;
-    background: transparent !important;
   }
 
   #app {

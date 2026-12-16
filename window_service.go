@@ -59,21 +59,51 @@ type HTMLWindowOptions struct {
 	FontSize   int    // 字体大小（px）
 }
 
+func nativeWindowOptions(o application.WebviewWindowOptions) application.WebviewWindowOptions {
+	o.DefaultContextMenuDisabled = true
+	o.DevToolsEnabled = false
+	o.ZoomControlEnabled = false
+	o.Zoom = 1
+	o.EnableFileDrop = false
+	o.UseApplicationMenu = false
+	o.Mac.WebviewPreferences = application.MacWebviewPreferences{
+		TabFocusesLinks:                       application.Disabled,
+		FullscreenEnabled:                     application.Disabled,
+		AllowsBackForwardNavigationGestures:   application.Disabled,
+		AllowsMagnification:                   application.Disabled,
+		AllowsAirPlayForMediaPlayback:         application.Disabled,
+		JavaScriptCanOpenWindowsAutomatically: application.Disabled,
+		EnableAutoplayWithoutUserAction:       application.Disabled,
+	}
+	o.Windows.GeneralAutofillEnabled = false
+	o.Windows.PasswordAutosaveEnabled = false
+	o.Windows.EnableSwipeGestures = false
+	return o
+}
+
 // OpenHTMLWindow 用指定 HTML 内容打开新窗口
 func (s *WindowServiceWrapper) OpenHTMLWindow(opts HTMLWindowOptions) error {
 	html := fmt.Sprintf(`<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>%s</title>
 <style>
-*{margin:0;padding:0;box-sizing:border-box}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none}
 body{background:%s;color:%s;font-family:%s;font-size:%dpx;line-height:1.6;padding:16px;overflow:auto}
 .content{white-space:pre-wrap;word-break:break-all}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track{background:#2b2d31}
 ::-webkit-scrollbar-thumb{background:#4e5058;border-radius:4px}
-</style></head><body><div class="content">%s</div></body></html>`,
+</style></head><body><div class="content">%s</div>
+<script>
+document.addEventListener('contextmenu', e => e.preventDefault())
+document.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault() })
+document.addEventListener('dragstart', e => e.preventDefault())
+document.addEventListener('dragover', e => e.preventDefault())
+document.addEventListener('drop', e => e.preventDefault())
+document.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) e.preventDefault() }, { passive: false })
+</script></body></html>`,
 		opts.Title, opts.BgColor, opts.TextColor, opts.FontFamily, opts.FontSize, opts.Content)
 
-	w := s.app.Window.NewWithOptions(application.WebviewWindowOptions{
+	w := s.app.Window.NewWithOptions(nativeWindowOptions(application.WebviewWindowOptions{
 		Name:           opts.WindowName,
 		Title:          opts.Title,
 		Width:          opts.Width,
@@ -82,14 +112,14 @@ body{background:%s;color:%s;font-family:%s;font-size:%dpx;line-height:1.6;paddin
 		MinHeight:      400,
 		HTML:           html,
 		BackgroundType: application.BackgroundTypeTransparent,
-	})
+	}))
 	applyWindowAppearance(w.NativeWindow())
 	return nil
 }
 
 // OpenWindow 打开独立窗口（不带导航）
 func (s *WindowServiceWrapper) OpenWindow(opts HTMLWindowOptions) error {
-	w := s.app.Window.NewWithOptions(application.WebviewWindowOptions{
+	w := s.app.Window.NewWithOptions(nativeWindowOptions(application.WebviewWindowOptions{
 		Name:           opts.WindowName,
 		Title:          opts.Title,
 		Width:          opts.Width,
@@ -98,7 +128,7 @@ func (s *WindowServiceWrapper) OpenWindow(opts HTMLWindowOptions) error {
 		MinHeight:      400,
 		URL:            "/log-viewer.html",
 		BackgroundType: application.BackgroundTypeTransparent,
-	})
+	}))
 	applyWindowAppearance(w.NativeWindow())
 	return nil
 }

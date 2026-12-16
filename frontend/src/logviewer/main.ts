@@ -4,6 +4,7 @@ import { NConfigProvider, NMessageProvider } from 'naive-ui'
 import LogViewer from '../views/LogViewer.vue'
 import { useThemeStore } from '../stores/theme'
 import { useNaiveLocale } from '../utils/naive-locale'
+import { installNativeBehavior } from '../utils/nativeBehavior'
 import '../style.css'
 
 const app = createApp({
@@ -24,4 +25,5 @@ const app = createApp({
   },
 })
 app.use(createPinia())
+installNativeBehavior()
 app.mount('#app')

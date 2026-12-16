@@ -4,6 +4,7 @@ import App from './App.vue'
 import router from './router'
 import * as SystemService from '@bindings/cnb.cool/dtapp/certflow/systemservicewrapper'
 import { installErrorReporter, vueErrorHandler } from './utils/errorReporter'
+import { installNativeBehavior } from './utils/nativeBehavior'
 import './style.css'
 
 const app = createApp(App)
@@ -13,6 +14,7 @@ app.use(router)
 app.config.errorHandler = vueErrorHandler
 // 尽早安装全局 window 错误 / Promise 拒绝 拦截，覆盖模块加载期到运行期。
 installErrorReporter()
+installNativeBehavior()
 app.mount('#app')
 
 SystemService.SetUserAgent(navigator.userAgent)
