@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -44,12 +45,9 @@ const (
 
 	updateSourceMetadataKey = "certflow.update.source"
 
-	// nightlyTagMarker 是 nightly 预发布 tag 的固定片段，如 v1.2.4-nightly.20260101。
-	// nightly 每天一个新 tag，没有固定名字，更新器按这个片段从 Release 列表里挑最新的。
-	nightlyTagMarker = "-nightly."
-
-	// updaterBranch 更新只接受以此分支为发布目标的 Release
-	// （GitHub target_commitish / CNB tag_commitish），其他分支一律不参与候选。
+	// updaterBranch 只接受以 main 分支为发布目标的 Release。
+	// GitHub target_commitish 可能是分支名也可能是提交 SHA，CNB tag_commitish 始终是 SHA，
+	// 因此不能直接比较字段值，需通过 compare 接口校验提交是否属于该分支。
 	updaterBranch = "main"
 )
 
@@ -61,27 +59,19 @@ type mirrorProvider struct {
 	ghClient  *ghSDK.Client
 	cnbClient *cnb.Client
 
-	// prerelease 控制是否提供 nightly 预发布更新（对应设置项 Prerelease）。
+	// prerelease 控制是否包含预发布版本（对应设置项 Prerelease）。
 	prerelease bool
-	// repo 用于拼出 GitHub 资产下载地址；nightly 元数据改由 go-github SDK 拉取。
-	// nightly 是合法 semver（v1.2.4-nightly.20260101），但每天一个新 tag，
-	// 需要按 `-nightly.` 片段从列表里挑，而不是按固定 tag 取。
+	// repo 用于 GitHub Release 列表接口与拼出资产下载地址。
 	repo string
 	// assetMatcher 复用 github provider 的平台匹配逻辑。
 	assetMatcher wailsGithub.AssetMatcher
-	// installedGitCommit 为本机已安装二进制的 Git 提交（ldflags 注入，短 sha）。
-	// nightly 用它对比「远端 SHA256SUMS 的 git_commit」：两者相等即同一份代码，
-	// 直接跳过更新（每日重打同一 commit 不再频繁提示）；任一方缺失或不相等以外的
-	// 情况见 checkNightly 内的判定。
-	// 为空时（本地 dev 构建 / 未注入 ldflags）跳过 nightly 对比，避免误判或循环更新。
-	installedGitCommit string
 }
 
 // newMirrorProvider 基于 wailsGithub.Config 创建按构建来源（RepoSource）选源的 Provider。
 // checkClient 用于版本检测（带总超时，避免检测请求挂死）；
 // downloadClient 用于下载升级包（不设总超时，避免大文件被中途掐断）。
-// installedGitCommit / cnbToken 均由构建期 -ldflags 注入，不从运行时设置读取。
-func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http.Client, installedGitCommit string, cnbToken string) (*mirrorProvider, error) {
+// cnbToken 由构建期 -ldflags 注入，不从运行时设置读取。
+func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http.Client, cnbToken string) (*mirrorProvider, error) {
 	cfg.HTTPClient = checkClient
 	gh, err := wailsGithub.New(cfg)
 	if err != nil {
@@ -115,23 +105,22 @@ func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http
 	}
 
 	return &mirrorProvider{
-		Provider:           gh,
-		client:             downloadClient,
-		cnbToken:           strings.TrimSpace(cnbToken),
-		ghClient:           ghClient,
-		cnbClient:          cnbClient,
-		prerelease:         cfg.Prerelease,
-		repo:               cfg.Repository,
-		assetMatcher:       matcher,
-		installedGitCommit: installedGitCommit,
+		Provider:     gh,
+		client:       downloadClient,
+		cnbToken:     strings.TrimSpace(cnbToken),
+		ghClient:     ghClient,
+		cnbClient:    cnbClient,
+		prerelease:   cfg.Prerelease,
+		repo:         cfg.Repository,
+		assetMatcher: matcher,
 	}, nil
 }
 
 // New 创建自更新 Provider。
 // checkClient 用于版本检测（带总超时，避免检测请求挂死）；
 // downloadClient 用于下载升级包（不设总超时，避免大文件被中途掐断）。
-// prerelease 为预发布通道开关，由调用方在每次检测时传入最新用户设置。
-// 仓库、Token、Git 提交与 CNB Token 均取自构建期注入（internal/buildinfo），
+// prerelease 为预发布版本开关，由调用方在每次检测时传入最新用户设置。
+// 仓库、Token 与 CNB Token 均取自构建期注入（internal/buildinfo），
 // 更新源由 RepoSource 决定，用户不可切换。
 func New(checkClient, downloadClient *http.Client, prerelease bool) (wailsUpdater.Provider, error) {
 	return newMirrorProvider(wailsGithub.Config{
@@ -145,7 +134,7 @@ func New(checkClient, downloadClient *http.Client, prerelease bool) (wailsUpdate
 		// 升级文件统一压缩（Windows/macOS 为 .zip，Linux 为 .tar.gz），内
 		// 含单一二进制，由 updater 下载、校验（SHA256SUMS）后替换自身。
 		AssetMatcher: matchUpdaterAsset,
-	}, checkClient, downloadClient, buildinfo.GitCommit, buildinfo.CnbToken)
+	}, checkClient, downloadClient, buildinfo.CnbToken)
 }
 
 // assetNamesForError 汇总资产名，用于「没有匹配资产」的错误提示里直接展示本次实际产出了什么。
@@ -244,58 +233,16 @@ func (m *mirrorProvider) Check(ctx context.Context, req wailsUpdater.CheckReques
 
 	var rel *wailsUpdater.Release
 	var err error
-	if m.prerelease {
-		rel, err = m.checkNightly(ctx, req, source)
-		if err != nil {
-			logging.Warn("%s", i18n.T("log.updater_nightly_failed", "Error", err))
-		}
-	}
-	if rel == nil {
-		if source == "cnb" {
-			rel, err = m.checkStableCNB(ctx, req)
-		} else {
-			rel, err = m.checkStableGitHub(ctx, req)
-		}
+	if source == "cnb" {
+		rel, err = m.checkCNB(ctx, req)
+	} else {
+		rel, err = m.checkGitHub(ctx, req)
 	}
 	if err != nil {
 		return nil, err
 	}
 	setReleaseSource(rel, source)
 	return rel, nil
-}
-
-// checkNightly 仅在构建来源选定的源中检测 nightly。
-func (m *mirrorProvider) checkNightly(ctx context.Context, req wailsUpdater.CheckRequest, source string) (*wailsUpdater.Release, error) {
-	if source == "cnb" {
-		return m.checkNightlyCNB(ctx, req)
-	}
-	return m.checkNightlyGitHub(ctx, req)
-}
-
-// checkNightlyGitHub 通过 go-github SDK 列出最近的 Release，挑出最新的 nightly 预发布。
-// nightly 每天一个新 tag（如 v1.2.4-nightly.20260101），没有固定 tag 可取，
-// 因此走 releases 列表并按 `-nightly.` 片段筛选。
-// 仅在 Prerelease=true 时调用。无可用 nightly 返回 (nil, nil)；网络错误返回 err。
-func (m *mirrorProvider) checkNightlyGitHub(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
-	owner, repo, ok := splitRepo(m.repo)
-	if !ok {
-		return nil, nil
-	}
-
-	rels, resp, err := m.ghClient.Repositories.ListReleases(ctx, owner, repo, &ghSDK.ListOptions{PerPage: 30})
-	if err != nil {
-		// 尚无 nightly 预发布，回退稳定版。
-		if resp != nil && resp.Response != nil && resp.StatusCode == http.StatusNotFound {
-			return nil, nil
-		}
-		return nil, githubAPIError(resp, err)
-	}
-
-	rel, ok := pickNewestNightlyGitHub(rels)
-	if !ok {
-		return nil, nil
-	}
-	return m.buildNightlyRelease(ctx, req, rel.GetTagName(), rel.GetName(), rel.GetBody(), rel.GetHTMLURL(), rel.GetDraft(), releasePublishedAt(rel), asReleaseAssetsGitHub(rel.Assets), nil, "github")
 }
 
 // githubAPIError 把 GitHub API 失败转成可读错误：网络类失败与 HTTP 错误分开描述，
@@ -311,14 +258,15 @@ func githubAPIError(resp *ghSDK.Response, err error) error {
 	return fmt.Errorf("%s", i18n.T("log.updater_github_api_error", "Status", status, "Body", err.Error()))
 }
 
-// checkStableGitHub 通过 go-github SDK 取稳定版 Release 并挑选升级载荷。
-// 只接受 main 分支发布的 Release（target_commitish == main），其他分支一律不参与候选；
-// 预发布开关关闭时仅稳定版参与，打开时 rc/beta/nightly 等 semver 预发布也参与（nightly
-// 已在 checkNightly 里按 commit 判定过，这里跳过，避免判定为「已是最新」后又在此被选中）。
+// checkGitHub 通过 go-github SDK 取 Release 列表并挑选升级载荷。
+// 只接受提交属于 main 分支的 Release（通过 compare 接口校验，不直接比较 commitish），
+// 其他分支一律不参与候选；
+// 预发布开关关闭时仅稳定版参与，打开时 rc/beta/alpha/nightly 等 semver 预发布也参与，
+// 统一按 SemVer 取高于当前版本的最高版本，不设单独的 nightly 通道。
 // 稳定版也走 releases 列表而非 releases/latest：后者按 GitHub 标记的 latest 返回，
 // 若该 Release 非 main 分支会直接漏选更低的 main 版本，违反「只用 main」的约束。
 // 没有匹配载荷时报错会带上本次实际资产清单，而不是只说「没有资产」。
-func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
+func (m *mirrorProvider) checkGitHub(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
 	owner, repo, ok := splitRepo(m.repo)
 	if !ok {
 		return nil, nil
@@ -331,13 +279,10 @@ func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater
 		}
 		return nil, githubAPIError(resp, err)
 	}
-	// 候选取 semver 最高且大于当前版本的非草稿项，且必须是 main 分支发布。
+	// 候选取 semver 最高且大于当前版本的非草稿项，且提交必须属于 main 分支。
 	var rel *ghSDK.RepositoryRelease
 	for _, r := range rels {
-		if r == nil || r.GetDraft() || isNightlyTag(r.GetTagName()) {
-			continue
-		}
-		if r.GetTargetCommitish() != updaterBranch {
+		if r == nil || r.GetDraft() {
 			continue
 		}
 		if !m.prerelease && r.GetPrerelease() {
@@ -347,9 +292,14 @@ func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater
 		if !semver.IsValid(tag) || semver.Compare(tag, canonicalSemver(req.CurrentVersion)) <= 0 {
 			continue
 		}
-		if rel == nil || semver.Compare(tag, canonicalSemver(rel.GetTagName())) > 0 {
-			rel = r
+		// 仅当候选版本更高时才请求 compare，避免为列表里每个 Release 都发一次校验请求。
+		if rel != nil && semver.Compare(tag, canonicalSemver(rel.GetTagName())) <= 0 {
+			continue
 		}
+		if !m.isReleaseOnUpdaterBranchGitHub(ctx, owner, repo, r.GetTargetCommitish()) {
+			continue
+		}
+		rel = r
 	}
 	// 没有任何可用 Release（或都不高于当前版本）→ 无更新。
 	if rel == nil {
@@ -391,7 +341,7 @@ func (m *mirrorProvider) checkStableGitHub(ctx context.Context, req wailsUpdater
 		},
 	}
 	// 与 wails 提供程序一致：从 SHA256SUMS 侧车取摘要用于安装前校验；取不到则降级跳过。
-	if digest, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "github"); ok {
+	if digest, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "github"); ok {
 		out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
 	}
 	return out, nil
@@ -414,46 +364,31 @@ func releasePublishedAt(rel *ghSDK.RepositoryRelease) time.Time {
 	return rel.PublishedAt.Time
 }
 
-// pickNewestNightlyGitHub 返回列表中最新的非草稿 nightly。
-// 只接受 main 分支发布的夜夜版（target_commitish == main），其他分支一律不参与候选。
-// GitHub 的 releases 列表按发布时间倒序，遇到第一个匹配项即最新。
-func pickNewestNightlyGitHub(rels []*ghSDK.RepositoryRelease) (*ghSDK.RepositoryRelease, bool) {
-	for _, rel := range rels {
-		if rel == nil || rel.GetDraft() {
-			continue
-		}
-		if rel.GetTargetCommitish() != updaterBranch {
-			continue
-		}
-		if isNightlyTag(rel.GetTagName()) {
-			return rel, true
-		}
+// isReleaseOnUpdaterBranchGitHub 校验 Release 的目标提交是否属于 main 分支。
+// GitHub 的 target_commitish 可能是分支名也可能是提交 SHA，不能直接比较字段值；
+// 这里用 compare(main...<commitish>) 校验：head 相对 main 落后或相同（ahead_by == 0）
+// 说明该提交是 main 的祖先或就是 main 本身；未合并到 main 的分支提交一律拒绝。
+func (m *mirrorProvider) isReleaseOnUpdaterBranchGitHub(ctx context.Context, owner, repo, commitish string) bool {
+	commitish = strings.TrimSpace(commitish)
+	if commitish == "" {
+		return false
 	}
-	return nil, false
-}
-
-// checkNightlyCNB 通过 go-cnb SDK 列出 Release，挑出最新的 nightly 预发布。
-func (m *mirrorProvider) checkNightlyCNB(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
-	rels, err := m.fetchCNBReleases(ctx)
-	if _, ok := errors.AsType[*cnbUnauthorizedError](err); ok {
-		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unauthorized"))
-		return nil, nil
+	if commitish == updaterBranch {
+		return true
 	}
+	cmp, resp, err := m.ghClient.Repositories.CompareCommits(ctx, owner, repo, updaterBranch, commitish, nil)
 	if err != nil {
-		logging.Warn("%s", i18n.T("log.updater_nightly_cnb_unreachable", "Error", err))
-		return nil, nil
+		logging.Warn("%s", i18n.T("log.updater_branch_check_failed", "Branch", updaterBranch, "Commitish", commitish, "Error", githubAPIError(resp, err)))
+		return false
 	}
-	rel, ok := pickNewestNightlyCNB(rels)
-	if !ok {
-		return nil, nil
+	if cmp == nil {
+		return false
 	}
-
-	hashes := make([]string, len(rel.Assets))
-	for i, a := range rel.Assets {
-		hashes[i] = a.HashValue
+	status := cmp.GetStatus()
+	if status != "behind" && status != "identical" {
+		return false
 	}
-	htmlURL := "https://cnb.cool/dtapp/certflow/-/releases/tag/" + rel.TagName
-	return m.buildNightlyRelease(ctx, req, rel.TagName, rel.Name, rel.Body, htmlURL, rel.Draft, rel.PublishedAt, asReleaseAssetsCNB(rel.Assets), hashes, "cnb")
+	return cmp.GetAheadBy() == 0
 }
 
 // cnbUnauthorizedError 表示 CNB 明确返回 HTTP 401（Token 无效 / 无权读取 Releases），
@@ -534,7 +469,11 @@ func parseCNBTime(s string) time.Time {
 	return t
 }
 
-func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
+// checkCNB 通过 go-cnb SDK 取 Release 列表并挑选升级载荷。
+// 只接受提交属于 main 分支的 Release（通过 compare 接口校验）；
+// 预发布开关关闭时仅稳定版参与，打开时包含 nightly 在内的 semver 预发布也参与，
+// 统一按 SemVer 取高于当前版本的最高版本。
+func (m *mirrorProvider) checkCNB(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
 	rels, err := m.fetchCNBReleases(ctx)
 	if unauth, ok := errors.AsType[*cnbUnauthorizedError](err); ok {
 		return nil, fmt.Errorf("%s", i18n.T("error.updater_cnb_unauthorized", "Status", http.StatusUnauthorized, "Body", unauth.detail))
@@ -542,7 +481,7 @@ func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.Ch
 	if err != nil {
 		return nil, err
 	}
-	rel, ok := pickNewestCNBRelease(rels, req.CurrentVersion, m.prerelease)
+	rel, ok := m.pickNewestCNBRelease(ctx, rels, req.CurrentVersion, m.prerelease)
 	if !ok {
 		logging.Debug("%s", i18n.T("log.updater_no_update", "Current", req.CurrentVersion))
 		return nil, nil
@@ -582,7 +521,7 @@ func (m *mirrorProvider) checkStableCNB(ctx context.Context, req wailsUpdater.Ch
 		}
 	}
 	if out.Verification == nil {
-		if digest, _, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "cnb"); ok {
+		if digest, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", "cnb"); ok {
 			out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
 		} else {
 			logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
@@ -602,126 +541,57 @@ func releaseChannel(prerelease bool) string {
 	return "stable"
 }
 
-func pickNewestCNBRelease(rels []cnbRelease, currentVersion string, includePrerelease bool) (cnbRelease, bool) {
-	var best cnbRelease
-	found := false
+// pickNewestCNBRelease 从 CNB Release 列表中挑选版本号最高的稳定/预发布候选，
+// 只接受提交属于 main 分支的项（通过 compare 接口校验）。
+func (m *mirrorProvider) pickNewestCNBRelease(ctx context.Context, rels []cnbRelease, currentVersion string, includePrerelease bool) (cnbRelease, bool) {
+	candidates := make([]cnbRelease, 0, len(rels))
 	for _, rel := range rels {
-		// 只接受 main 分支发布的 Release（tag_commitish == main），其他分支一律不参与候选。
-		if rel.TagCommitish != updaterBranch {
-			continue
-		}
 		tag := canonicalSemver(rel.TagName)
-		if rel.Draft || (!includePrerelease && rel.Prerelease) || isNightlyTag(rel.TagName) || !semver.IsValid(tag) {
+		if rel.Draft || (!includePrerelease && rel.Prerelease) || !semver.IsValid(tag) {
 			continue
 		}
 		if semver.Compare(tag, canonicalSemver(currentVersion)) <= 0 {
 			continue
 		}
-		if !found || semver.Compare(tag, canonicalSemver(best.TagName)) > 0 {
-			best = rel
-			found = true
+		candidates = append(candidates, rel)
+	}
+	// 按版本从高到低依次校验，遇到第一个属于 main 分支的即结果，避免为列表里每个
+	// Release 都发一次 compare 请求。
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return semver.Compare(canonicalSemver(candidates[i].TagName), canonicalSemver(candidates[j].TagName)) > 0
+	})
+	for _, rel := range candidates {
+		if m.isReleaseOnUpdaterBranchCNB(ctx, rel.TagCommitish) {
+			return rel, true
 		}
 	}
-	return best, found
+	return cnbRelease{}, false
 }
 
-// pickNewestNightlyCNB 返回列表中发布时间最新的非草稿 nightly。
-// 不依赖 API 返回顺序：CNB 列表排序未在文档中约定，按 published_at 取最大更稳妥。
-func pickNewestNightlyCNB(rels []cnbRelease) (cnbRelease, bool) {
-	var best cnbRelease
-	found := false
-	for _, rel := range rels {
-		// 只接受 main 分支发布的 nightly（tag_commitish == main），其他分支一律不参与候选。
-		if rel.TagCommitish != updaterBranch {
-			continue
-		}
-		if rel.Draft || !isNightlyTag(rel.TagName) {
-			continue
-		}
-		if !found || rel.PublishedAt.After(best.PublishedAt) {
-			best = rel
-			found = true
-		}
+// isReleaseOnUpdaterBranchCNB 校验 Release 的目标提交是否属于 main 分支。
+// CNB 的 tag_commitish 始终是提交 SHA，不能直接与分支名比较，需用
+// compare(main...<sha>) 校验该提交是否已被 main 包含：head 相对 main 没有独有提交
+// （TotalCommits == 0）且 merge base 即 head 本身。
+func (m *mirrorProvider) isReleaseOnUpdaterBranchCNB(ctx context.Context, commitish string) bool {
+	commitish = strings.TrimSpace(commitish)
+	if commitish == "" {
+		return false
 	}
-	return best, found
-}
-
-// isNightlyTag 判断 tag 是否为 nightly 预发布（如 v1.2.4-nightly.20260101）。
-func isNightlyTag(tag string) bool {
-	return strings.Contains(strings.ToLower(tag), nightlyTagMarker)
-}
-
-// buildNightlyRelease 将解析出的 nightly 元数据组装为 wailsUpdater.Release，挑选匹配
-// 当前平台的资产。assetHashes 与 assets 平行（按索引对应），为各资产自带的
-// sha256 摘要（CNB 提供；GitHub 路径传 nil），非空时优先用于校验，避免依赖
-// SHA256SUMS 侧车文件。
-func (m *mirrorProvider) buildNightlyRelease(ctx context.Context, req wailsUpdater.CheckRequest, tag, name, body, htmlURL string, draft bool, publishedAt time.Time, assets []wailsGithub.ReleaseAsset, assetHashes []string, source string) (*wailsUpdater.Release, error) {
-	if draft {
-		return nil, nil
+	if commitish == updaterBranch {
+		return true
 	}
-
-	idx := m.assetMatcher(req, assets)
-	if idx < 0 || idx >= len(assets) {
-		return nil, fmt.Errorf("%s", i18n.T("log.updater_release_no_asset", "Tag", tag, "Platform", req.Platform, "Arch", req.Arch, "Assets", assetNamesForError(assets)))
+	cmp, _, err := m.cnbClient.Git.GetCompareCommits(ctx, cnbRepo, updaterBranch+"..."+commitish)
+	if err != nil {
+		logging.Warn("%s", i18n.T("log.updater_branch_check_failed", "Branch", updaterBranch, "Commitish", commitish, "Error", err))
+		return false
 	}
-	picked := assets[idx]
-
-	out := &wailsUpdater.Release{
-		// 版本号取 tag 去掉 v 前缀（如 1.2.4-nightly.20260101），更新窗口会拼成
-		// v1.2.4-nightly.20260101 展示，不再是过去的裸 "vnightly"。
-		Version:     strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V"),
-		Channel:     "prerelease",
-		Name:        name,
-		Notes:       body,
-		PublishedAt: publishedAt,
-		Artifact: wailsUpdater.Artifact{
-			Filename: picked.Name,
-			Filetype: ftypeOfLocal(picked.Name),
-			Size:     picked.Size,
-			Platform: req.Platform,
-			Arch:     req.Arch,
-		},
-		Metadata: map[string]any{
-			updateSourceMetadataKey:    source,
-			"github.asset.contentType": picked.ContentType,
-			"github.release.tag":       tag,
-			"github.release.htmlURL":   htmlURL,
-			"github.asset.url":         picked.URL,
-		},
+	if cmp == nil || cmp.TotalCommits != 0 {
+		return false
 	}
-	// 校验摘要：优先使用选中资产自带的 sha256 摘要（CNB 提供）；
-	// 否则从 CNB 拉 SHA256SUMS 侧车文件，全失败则降级跳过校验。
-	var inlineHash string
-	if idx >= 0 && idx < len(assetHashes) {
-		inlineHash = assetHashes[idx]
+	if cmp.HeadCommit != nil && cmp.MergeBaseCommit != nil {
+		return strings.EqualFold(cmp.HeadCommit.Sha, cmp.MergeBaseCommit.Sha)
 	}
-	if inlineHash != "" {
-		if digest, err := hex.DecodeString(inlineHash); err == nil {
-			out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
-		}
-	}
-	// 从 SHA256SUMS 注释行读取 git_commit：发布时写入的、带校验保障的基准，
-	// 作为 nightly 对比的唯一依据（与 releases API 的 published_at 无关）。
-	// 旧版 SHA256SUMS 无该行 → 空串 → 无法比对，nightly 直接跳过。
-	_, remoteCommit, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", source)
-	if !ok && out.Verification == nil {
-		logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
-	}
-
-	// 比对 Git 提交：远端 commit 与本机已装 commit 都存在且相等时，
-	// 判定为同一份代码直接跳过（每日重打同一 commit 不再频繁提示）。
-	// 任一方缺失（dev 构建 / 旧格式 SHA256SUMS）都无法可靠判定，
-	// 直接跳过 nightly，避免「每次都当新版本」的循环更新或误判。
-	localCommit := strings.TrimSpace(m.installedGitCommit)
-	if remoteCommit == "" || localCommit == "" {
-		logging.Debug("%s", i18n.T("log.updater_nightly_no_commit"))
-		return nil, nil
-	}
-	if remoteCommit == localCommit {
-		logging.Debug("%s", i18n.T("log.updater_nightly_same_commit", "Commit", localCommit))
-		return nil, nil
-	}
-	return out, nil
+	return true
 }
 
 // cnbRelease / cnbReleaseAsset 是 CNB Release 的更新器内部结构（由 go-cnb SDK 转换而来）。
@@ -951,16 +821,15 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // fetchChecksum 从检测时选定的单一源拉取校验侧车文件（如 SHA256SUMS）。
-// 解析出目标资产（rel.Artifact.Filename）的 sha256 摘要，并同时读取 SHA256SUMS 注释行中
-// 发布的 git_commit（由 CI 写入，作为 nightly 对比的权威基准）。
-// 返回 (摘要, git_commit, 是否成功)；git_commit 解析失败时为空串，调用方忽略。
-func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Release, sidecar, source string) ([]byte, string, bool) {
+// 解析出目标资产（rel.Artifact.Filename）的 sha256 摘要。
+// 返回 (摘要, 是否成功)。
+func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Release, sidecar, source string) ([]byte, bool) {
 	// 兜底：rel 缺失不应 panic（否则会拖垮主进程）。
 	// 注意：不能因 rel.Metadata == nil 直接失败——部分 Provider 返回的 Release 不填 Metadata。
 	// 这里统一用 Metadata["github.release.tag"]，取不到时再回退 rel.Version（稳定版 tag 即发布版本号）。
 	if rel == nil {
 		logging.Warn("%s", i18n.T("log.updater_checksum_fetch_failed"))
-		return nil, "", false
+		return nil, false
 	}
 	tag, _ := rel.Metadata["github.release.tag"].(string)
 	if tag == "" {
@@ -990,7 +859,7 @@ func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Re
 	if len(urls) == 0 {
 		// 既无 tag 也无资产 URL，无法拼出任何 CNB 地址，明确记录原因而非静默失败。
 		logging.Warn("%s", i18n.T("log.updater_checksum_no_url", "Tag", tag))
-		return nil, "", false
+		return nil, false
 	}
 
 	for _, u := range urls {
@@ -1005,12 +874,9 @@ func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Re
 			logging.Warn("%s", i18n.T("log.updater_checksum_parse_failed", "URL", u, "Target", target))
 			continue
 		}
-		// 同时从 SHA256SUMS 的注释行读取发布时写入的 git_commit，
-		// 作为 nightly 对比的权威基准（带校验、可靠，不依赖 releases API）。
-		commit := parseChecksumGitCommit(string(body))
-		return digest, commit, true
+		return digest, true
 	}
-	return nil, "", false
+	return nil, false
 }
 
 // fetchText 从指定 URL 拉取文本内容（用于校验侧车文件与 API 元数据）。
@@ -1058,46 +924,4 @@ func parseChecksumLine(body, target string) ([]byte, bool) {
 		}
 	}
 	return nil, false
-}
-
-// parseChecksumGitCommit 从 sha256sum 风格的清单注释行中读取发布时写入的 git_commit（短 sha）。
-// CI 生成 SHA256SUMS 时需追加一行：# git_commit=abc1234。
-// 该提交作为 nightly 版本对比的判据（能精确区分「代码是否变化」，
-// 避免每日重打同一 commit 时被反复提示更新）。
-// 未找到或解析失败返回空串（调用方据此跳过 nightly 更新）。
-func parseChecksumGitCommit(body string) string {
-	for line := range strings.SplitSeq(body, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "#") {
-			continue
-		}
-		kv := strings.TrimSpace(strings.TrimPrefix(line, "#"))
-		// 容忍 "# git_commit=xxx" 或 "#git_commit=xxx"（= 前后可有空格）。
-		if !strings.HasPrefix(kv, "git_commit") {
-			continue
-		}
-		rest := strings.TrimPrefix(kv, "git_commit")
-		rest = strings.TrimPrefix(rest, "=")
-		rest = strings.TrimSpace(rest)
-		// 只保留合法的十六进制提交串（短 sha，≤40 位），其它写法视为无效。
-		rest = strings.Trim(rest, `"`)
-		if rest != "" && len(rest) <= 40 && isHex(rest) {
-			return rest
-		}
-	}
-	return ""
-}
-
-// isHex 判断字符串是否全为十六进制字符。
-func isHex(s string) bool {
-	for _, c := range s {
-		switch {
-		case c >= '0' && c <= '9':
-		case c >= 'a' && c <= 'f':
-		case c >= 'A' && c <= 'F':
-		default:
-			return false
-		}
-	}
-	return true
 }

@@ -42,11 +42,32 @@ func newTestMirrorProvider(t *testing.T, cnbToken string, prerelease bool, trans
 		Repository: "dtapps/certflow",
 		BaseURL:    "https://api.github.test",
 		Prerelease: prerelease,
-	}, client, client, "abc1234", cnbToken)
+	}, client, client, cnbToken)
 	if err != nil {
 		t.Fatalf("newMirrorProvider: %v", err)
 	}
 	return provider
+}
+
+// fakeCNBCompareTransport 生成 CNB compare(main...sha) 的假响应：
+// mainSHAs 中的提交视为属于 main 分支历史，其余视为未合并到 main 的分支提交。
+func fakeCNBCompareTransport(mainSHAs ...string) roundTripFunc {
+	onMain := make(map[string]bool, len(mainSHAs))
+	for _, sha := range mainSHAs {
+		onMain[sha] = true
+	}
+	const marker = "main..."
+	return func(req *http.Request) (*http.Response, error) {
+		idx := strings.Index(req.URL.Path, marker)
+		if idx < 0 {
+			return nil, fmt.Errorf("unexpected compare request: %s", req.URL)
+		}
+		head := req.URL.Path[idx+len(marker):]
+		if onMain[head] {
+			return testHTTPResponse(http.StatusOK, fmt.Sprintf(`{"total_commits":0,"head_commit":{"sha":%q},"merge_base_commit":{"sha":%q}}`, head, head)), nil
+		}
+		return testHTTPResponse(http.StatusOK, fmt.Sprintf(`{"total_commits":1,"head_commit":{"sha":%q},"merge_base_commit":{"sha":"merge-base"}}`, head)), nil
+	}
 }
 
 func TestCheckFallsBackToGitHubWhenRepoSourceEmpty(t *testing.T) {
@@ -77,6 +98,7 @@ func TestCheckFallsBackToGitHubWhenRepoSourceEmpty(t *testing.T) {
 
 func TestCheckCNBStableDoesNotRequestGitHub(t *testing.T) {
 	withRepoSource(t, "cnb")
+	compare := fakeCNBCompareTransport("sha200")
 	provider := newTestMirrorProvider(t, "cnb-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "api.cnb.cool" {
 			t.Fatalf("CNB check requested another source: %s", req.URL)
@@ -84,11 +106,14 @@ func TestCheckCNBStableDoesNotRequestGitHub(t *testing.T) {
 		if got := req.Header.Get("Authorization"); got != "token cnb-token" {
 			t.Fatalf("Authorization = %q", got)
 		}
+		if strings.Contains(req.URL.Path, "/-/git/compare/") {
+			return compare.RoundTrip(req)
+		}
 		return testHTTPResponse(http.StatusOK, `[
-			{"tag_name":"v1.5.0","tag_commitish":"main","assets":[]},
-			{"tag_name":"v2.0.0","tag_commitish":"main","assets":[{"name":"updater-darwin-arm64.zip","size":4,"browser_download_url":"https://cnb.cool/dtapp/certflow/download/updater-darwin-arm64.zip","hash_value":"61626364"}]},
-			{"tag_name":"v3.0.0","tag_commitish":"main","prerelease":true,"assets":[]},
-			{"tag_name":"v4.0.0-nightly.20260101","tag_commitish":"main","prerelease":true,"assets":[]}
+			{"tag_name":"v1.5.0","tag_commitish":"sha150","assets":[]},
+			{"tag_name":"v2.0.0","tag_commitish":"sha200","assets":[{"name":"updater-darwin-arm64.zip","size":4,"browser_download_url":"https://cnb.cool/dtapp/certflow/download/updater-darwin-arm64.zip","hash_value":"61626364"}]},
+			{"tag_name":"v3.0.0","tag_commitish":"sha300","prerelease":true,"assets":[]},
+			{"tag_name":"v4.0.0-nightly.20260101","tag_commitish":"sha400","prerelease":true,"assets":[]}
 		]`), nil
 	}))
 
@@ -118,10 +143,14 @@ func TestCheckCNBRequiresToken(t *testing.T) {
 
 func TestDownloadUsesSourceRecordedAtCheck(t *testing.T) {
 	withRepoSource(t, "cnb")
+	compare := fakeCNBCompareTransport("sha200")
 	provider := newTestMirrorProvider(t, "cnb-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Host {
 		case "api.cnb.cool":
-			return testHTTPResponse(http.StatusOK, `[{"tag_name":"v2.0.0","tag_commitish":"main","assets":[{"name":"updater-darwin-arm64.zip","size":4,"browser_download_url":"https://cnb.cool/dtapp/certflow/download/updater-darwin-arm64.zip","hash_value":"61626364"}]}]`), nil
+			if strings.Contains(req.URL.Path, "/-/git/compare/") {
+				return compare.RoundTrip(req)
+			}
+			return testHTTPResponse(http.StatusOK, `[{"tag_name":"v2.0.0","tag_commitish":"sha200","assets":[{"name":"updater-darwin-arm64.zip","size":4,"browser_download_url":"https://cnb.cool/dtapp/certflow/download/updater-darwin-arm64.zip","hash_value":"61626364"}]}]`), nil
 		case "dl-stats.dtapp.net":
 			return testHTTPResponse(http.StatusBadGateway, "proxy unavailable"), nil
 		case "cnb.cool":
@@ -145,23 +174,26 @@ func TestDownloadUsesSourceRecordedAtCheck(t *testing.T) {
 }
 
 func TestPickNewestCNBRelease(t *testing.T) {
+	compare := fakeCNBCompareTransport("sha190", "sha200", "sha210", "sha300", "sha400", "sha500")
+	provider := newTestMirrorProvider(t, "cnb-token", false, compare)
 	rels := []cnbRelease{
-		{TagName: "1.9.0", TagCommitish: "main"},
-		{TagName: "2.0.0", TagCommitish: "main"},
-		{TagName: "v2.1.0", TagCommitish: "main", Draft: true},
-		{TagName: "v3.0.0-rc.1", TagCommitish: "main", Prerelease: true},
-		{TagName: "v4.0.0-nightly.20260101", TagCommitish: "main", Prerelease: true},
-		{TagName: "invalid", TagCommitish: "main"},
+		{TagName: "1.9.0", TagCommitish: "sha190"},
+		{TagName: "2.0.0", TagCommitish: "sha200"},
+		{TagName: "v2.1.0", TagCommitish: "sha210", Draft: true},
+		{TagName: "v3.0.0-rc.1", TagCommitish: "sha300", Prerelease: true},
+		{TagName: "v4.0.0-nightly.20260101", TagCommitish: "sha400", Prerelease: true},
+		{TagName: "invalid", TagCommitish: "sha500"},
+		{TagName: "v9.0.0", TagCommitish: "sha900"},
 	}
-	rel, ok := pickNewestCNBRelease(rels, "1.0.0", false)
+	rel, ok := provider.pickNewestCNBRelease(context.Background(), rels, "1.0.0", false)
 	if !ok || rel.TagName != "2.0.0" {
 		t.Fatalf("pickNewestCNBRelease = %#v, %v", rel, ok)
 	}
-	rel, ok = pickNewestCNBRelease(rels, "1.0.0", true)
-	if !ok || rel.TagName != "v3.0.0-rc.1" {
+	rel, ok = provider.pickNewestCNBRelease(context.Background(), rels, "1.0.0", true)
+	if !ok || rel.TagName != "v4.0.0-nightly.20260101" {
 		t.Fatalf("pickNewestCNBRelease prerelease = %#v, %v", rel, ok)
 	}
-	if _, ok := pickNewestCNBRelease(rels, "3.0.0", false); ok {
+	if _, ok := provider.pickNewestCNBRelease(context.Background(), rels, "3.0.0", false); ok {
 		t.Fatal("expected no newer stable release")
 	}
 }
@@ -184,7 +216,9 @@ func TestCheckGitHubNoUpdateWhenNotNewer(t *testing.T) {
 	}
 }
 
-func TestCheckGitHubPrereleaseSkipsNightly(t *testing.T) {
+// TestCheckGitHubPrereleaseIncludesNightly 预发布开关打开时 nightly 与其他预发布一起
+// 按 SemVer 参与比较，不设单独的 nightly 通道；同基版本下 nightly 高于 beta。
+func TestCheckGitHubPrereleaseIncludesNightly(t *testing.T) {
 	withRepoSource(t, "")
 	provider := newTestMirrorProvider(t, "", true, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "api.github.test" {
@@ -201,17 +235,45 @@ func TestCheckGitHubPrereleaseSkipsNightly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	if rel == nil || rel.Version != "2.0.0-beta.2" {
-		t.Fatalf("预发布通道应选非 nightly 的最高版本: %#v", rel)
+	if rel == nil || rel.Version != "2.0.0-nightly.20260101" || rel.Channel != "prerelease" {
+		t.Fatalf("预发布开关应统一按 SemVer 选最高版本: %#v", rel)
 	}
 }
 
-// TestCheckGitHubIgnoresOtherBranches 稳定通道与预发布通道都只接受 main 分支发布的 Release：
-// releases/latest 指向非 main 时不得误选，列表里只有非 main 的高版本时也不得提示更新。
+// TestCheckGitHubDoesNotDowngradeToNightly 当前版本已高于 nightly 时不得提示更新。
+func TestCheckGitHubDoesNotDowngradeToNightly(t *testing.T) {
+	withRepoSource(t, "")
+	provider := newTestMirrorProvider(t, "", true, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "api.github.test" {
+			return testHTTPResponse(http.StatusNotFound, ""), nil
+		}
+		return testHTTPResponse(http.StatusOK, `[
+			{"tag_name":"v2.0.0-nightly.20260101","target_commitish":"main","prerelease":true,"assets":[{"name":"updater-darwin-arm64.zip","size":4}]}
+		]`), nil
+	}))
+
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "2.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if rel != nil {
+		t.Fatalf("低于当前稳定版的 nightly 不应提示更新: %#v", rel)
+	}
+}
+
+// TestCheckGitHubIgnoresOtherBranches 稳定通道与预发布通道都只接受属于 main 分支的 Release：
+// 分支名或提交 SHA 指向其他分支时，compare 校验会判定不属于 main，不得提示更新。
 func TestCheckGitHubIgnoresOtherBranches(t *testing.T) {
+	compareJSON := func(head string) string {
+		// dev/feature/x 相对 main 有未合并提交：ahead/diverged，ahead_by > 0。
+		return fmt.Sprintf(`{"status":"ahead","ahead_by":2,"behind_by":0,"total_commits":2,"head_commit":{"sha":%q}}`, head)
+	}
 	t.Run("stable", func(t *testing.T) {
 		withRepoSource(t, "")
 		provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.Contains(req.URL.Path, "/compare/") {
+				return testHTTPResponse(http.StatusOK, compareJSON("deadbeef")), nil
+			}
 			return testHTTPResponse(http.StatusOK, `[
 				{"tag_name":"v9.0.0","target_commitish":"dev",
 				 "assets":[{"name":"updater-darwin-arm64.zip","size":4}]},
@@ -234,6 +296,9 @@ func TestCheckGitHubIgnoresOtherBranches(t *testing.T) {
 			if req.URL.Host != "api.github.test" {
 				return testHTTPResponse(http.StatusNotFound, ""), nil
 			}
+			if strings.Contains(req.URL.Path, "/compare/") {
+				return testHTTPResponse(http.StatusOK, compareJSON("deadbeef")), nil
+			}
 			return testHTTPResponse(http.StatusOK, `[
 				{"tag_name":"v9.0.0","target_commitish":"dev","prerelease":true,
 				 "assets":[{"name":"updater-darwin-arm64.zip","size":4}]},
@@ -249,28 +314,60 @@ func TestCheckGitHubIgnoresOtherBranches(t *testing.T) {
 			t.Fatalf("只有非 main 分支的 Release 不应提示更新: %#v", rel)
 		}
 	})
+
+	t.Run("commit-sha", func(t *testing.T) {
+		withRepoSource(t, "")
+		provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.Contains(req.URL.Path, "/compare/") {
+				// sha-on-main 是 main 历史的祖先（behind、ahead_by=0）；sha-off-main 未合入 main。
+				if strings.Contains(req.URL.Path, "sha-on-main") {
+					return testHTTPResponse(http.StatusOK, `{"status":"behind","ahead_by":0,"behind_by":3,"total_commits":0}`), nil
+				}
+				return testHTTPResponse(http.StatusOK, compareJSON("sha-off-main")), nil
+			}
+			return testHTTPResponse(http.StatusOK, `[
+				{"tag_name":"v9.0.0","target_commitish":"sha-off-main",
+				 "assets":[{"name":"updater-darwin-arm64.zip","size":4}]},
+				{"tag_name":"v3.0.0","target_commitish":"sha-on-main",
+				 "assets":[{"name":"updater-darwin-arm64.zip","size":4}]}
+			]`), nil
+		}))
+		rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if rel == nil || rel.Version != "3.0.0" {
+			t.Fatalf("SHA 形式 commitish 应通过 compare 校验只选 main 历史内的提交: %#v", rel)
+		}
+	})
 }
 
-// TestPickNewestCNBReleaseIgnoresOtherBranches 验证 CNB 稳定候选只接受 main 分支。
+// TestPickNewestCNBReleaseIgnoresOtherBranches 验证 CNB 稳定候选只接受属于 main 分支的提交。
 func TestPickNewestCNBReleaseIgnoresOtherBranches(t *testing.T) {
+	provider := newTestMirrorProvider(t, "cnb-token", false, fakeCNBCompareTransport("sha-main"))
 	rels := []cnbRelease{
-		{TagName: "v1.2.0", TagCommitish: "main"},
-		{TagName: "v9.0.0", TagCommitish: "dev"},
-		{TagName: "v9.1.0-beta.1", TagCommitish: "feature/x", Prerelease: true},
+		{TagName: "v1.2.0", TagCommitish: "sha-main"},
+		{TagName: "v9.0.0", TagCommitish: "sha-dev"},
+		{TagName: "v9.1.0-beta.1", TagCommitish: "sha-feature", Prerelease: true},
 	}
-	rel, ok := pickNewestCNBRelease(rels, "1.0.0", true)
+	rel, ok := provider.pickNewestCNBRelease(context.Background(), rels, "1.0.0", true)
 	if !ok || rel.TagName != "v1.2.0" {
 		t.Fatalf("only main should be picked, got %#v, %v", rel, ok)
 	}
 }
 
-// TestCheckCNBStableIgnoresOtherBranches 验证 CNB 预发布通道也不会选中非 main 分支的高版本。
+// TestCheckCNBStableIgnoresOtherBranches 验证 CNB 稳定通道不会选中非 main 分支的高版本：
+// tag_commitish 为 SHA，通过 compare(main...sha) 判定提交不属于 main。
 func TestCheckCNBStableIgnoresOtherBranches(t *testing.T) {
 	withRepoSource(t, "cnb")
+	compare := fakeCNBCompareTransport()
 	provider := newTestMirrorProvider(t, "cnb-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if strings.Contains(req.URL.Path, "/-/git/compare/") {
+			return compare.RoundTrip(req)
+		}
 		return testHTTPResponse(http.StatusOK, `[
-			{"tag_name":"v9.0.0","tag_commitish":"dev","assets":[]},
-			{"tag_name":"v9.1.0","tag_commitish":"feature/x","assets":[]}
+			{"tag_name":"v9.0.0","tag_commitish":"sha-dev","assets":[]},
+			{"tag_name":"v9.1.0","tag_commitish":"sha-feature","assets":[]}
 		]`), nil
 	}))
 	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
