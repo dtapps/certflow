@@ -1,0 +1,109 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  // 定位：由 Mend 官方托管的 Renovate App（Community Cloud）运行，
+  //       与 Dependabot 同时生效；无需仓库内 workflow，也不读取自托管 Token。
+  // 策略：自动创建 PR，Dependency Dashboard 用于集中查看待处理更新。
+  extends: ["config:recommended"],
+  // 运行频率由 Mend 托管端调度控制；这里不额外限制创建 PR 的时段。
+  timezone: "Asia/Shanghai",
+  schedule: ["at any time"],
+  // 本仓库依赖数量多（云厂商 SDK 密集），限速避免一次性刷屏。
+  prConcurrentLimit: 5,
+  prHourlyLimit: 2,
+  // 与仓库现有提交风格保持一致：build(deps): bump xxx
+  // config:recommended 默认开启语义化提交（fix/chore），这里显式关闭并覆盖前缀。
+  semanticCommits: "disabled",
+  commitMessagePrefix: "build(deps):",
+  commitMessageAction: "bump",
+  // major 单独 PR 便于人工评估破坏性变更；minor/patch 按包合并（默认行为，显式声明）。
+  separateMajorMinor: true,
+  // 集中查看待处理更新；只扫描项目实际使用的四类依赖。
+  dependencyDashboard: true,
+  // 自动创建 PR，与 Dependabot 同时生效（不再等待 Dashboard 人工勾选）。
+  dependencyDashboardApproval: false,
+  dependencyDashboardTitle: "依赖更新面板（Renovate）",
+  dependencyDashboardHeader: "Dependabot 与 Renovate 同时生效；本面板集中查看 Renovate 待处理的依赖更新。",
+  dependencyDashboardFooter: "Renovate 会在满足与 dependabot.yml 相同的冷却时间后自动创建 PR。",
+  enabledManagers: ["gomod", "npm", "github-actions", "dockerfile"],
+  labels: ["dependencies"],
+  // CI 门禁未全部恢复（见 docs/handoff.md），所有更新 PR 必须人工确认后再合并。
+  automerge: false,
+  packageRules: [
+    // 冷却时间与 dependabot.yml 对齐：前端 npm 为 1 天（其余 manager 使用 Renovate 默认 0 天）。
+    {matchManagers: ["npm"], minimumReleaseAge: "1 day"},
+    // ---------- Go ----------
+    {
+      matchManagers: ["gomod"],
+      postUpdateOptions: ["gomodTidy"],
+      addLabels: ["go"],
+    },
+    {
+      matchManagers: ["gomod"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "Go 依赖（非 major）",
+    },
+    // 云厂商 SDK 发版极频繁，非 major 更新合并为一个 PR；需要按厂商拆分时复制本规则。
+    {
+      matchManagers: ["gomod"],
+      matchPackageNames: [
+        "github.com/alibabacloud-go/**",
+        "github.com/tencentcloud/**",
+        "github.com/huaweicloud/**",
+        "github.com/volcengine/**",
+        "github.com/aws/**",
+      ],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "Go 云厂商 SDK（非 major）",
+    },
+    // Wails Go SDK 与前端 runtime 必须同版本升级，合并到同一个 PR。
+    {
+      matchManagers: ["gomod", "npm"],
+      matchPackageNames: ["github.com/wailsapp/wails/v3", "@wailsio/runtime"],
+      groupName: "Wails 运行时与 SDK（同步升级）",
+    },
+    // Wails v4 等 major 版本涉及桌面运行时破坏性变更，暂不自动跟进。
+    {
+      matchPackageNames: ["github.com/wailsapp/wails/v3", "@wailsio/runtime"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+    // Go 版本由统一 CI 镜像提供，go.mod 的 go/toolchain 指令需人工评估后修改。
+    {
+      matchManagers: ["gomod"],
+      matchDepTypes: ["golang", "toolchain"],
+      enabled: false,
+    },
+    // ---------- 前端（pnpm） ----------
+    {
+      matchManagers: ["npm"],
+      postUpdateOptions: ["pnpmDedupe"],
+      addLabels: ["frontend"],
+    },
+    {
+      matchManagers: ["npm"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "前端依赖（非 major）",
+    },
+    // TypeScript 通过 npm alias 指向 typescript-native-bridge，升级需人工确认桥接版本；
+    // 同时按依赖键名与 alias 目标包名禁用，避免别名写法差异导致漏配。
+    {
+      matchManagers: ["npm"],
+      matchPackageNames: ["typescript", "typescript-native-bridge"],
+      enabled: false,
+    },
+    // ---------- GitHub Actions ----------
+    {matchManagers: ["github-actions"], addLabels: ["github-actions"]},
+    {
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "GitHub Actions（非 major）",
+    },
+    // ---------- Docker ----------
+    {matchManagers: ["dockerfile"], addLabels: ["docker"]},
+    {
+      matchManagers: ["dockerfile"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "Docker 基础镜像（非 major）",
+    },
+  ],
+}
