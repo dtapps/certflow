@@ -55,6 +55,19 @@ func (s *SettingsServiceWrapper) CheckForUpdates() (string, error) {
 	return rel.Version, nil
 }
 
+// CheckAndInstallUpdates 打开内置更新窗口，检查并下载安装更新（与菜单/托盘「检查更新」一致）。
+func (s *SettingsServiceWrapper) CheckAndInstallUpdates() error {
+	if s.updater == nil {
+		return fmt.Errorf("%s", i18n.T("error.app_not_initialized"))
+	}
+	if err := s.updater.CheckAndInstall(context.Background()); err != nil {
+		logging.Warn("%s: %v", i18n.T("log.updater_check_failed"), err)
+		return err
+	}
+	logging.Info("%s", i18n.T("log.updater_check_done"))
+	return nil
+}
+
 // GetReleaseURL 返回当前构建来源（RepoSource）对应的发布页面地址（CNB / GitHub）。
 // 检查更新失败时前端用该地址引导用户前往发布页手动下载。
 func (s *SettingsServiceWrapper) GetReleaseURL() string {

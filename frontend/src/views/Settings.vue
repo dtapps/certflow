@@ -427,11 +427,7 @@ const handleCheckUpdate = async () => {
       theme: themeStore.theme,
     } as Settings)
     originalSettings.value = JSON.stringify(settings.value)
-    const version = await SettingsService.CheckForUpdates()
-    showMessage(
-      version ? t('settings.about.updateAvailable', { version }) : t('settings.about.upToDate'),
-      version ? 'info' : 'success',
-    )
+    await SettingsService.CheckAndInstallUpdates()
   } catch (e) {
     showUpdateCheckError(e)
   } finally {

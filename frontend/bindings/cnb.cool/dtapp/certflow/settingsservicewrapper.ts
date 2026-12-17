@@ -18,6 +18,13 @@ import * as settings$0 from "./internal/settings/models.js";
 import * as updater$0 from "../../../github.com/wailsapp/wails/v3/pkg/updater/models.js";
 
 /**
+ * CheckAndInstallUpdates 打开内置更新窗口，检查并下载安装更新（与菜单/托盘「检查更新」一致）。
+ */
+export function CheckAndInstallUpdates(): $CancellablePromise<void> {
+    return $Call.ByID(3425238927);
+}
+
+/**
  * CheckForUpdates 使用构建来源（RepoSource）对应的更新源检查版本，返回可更新版本号。
  */
 export function CheckForUpdates(): $CancellablePromise<string> {
