@@ -24,6 +24,7 @@ import * as FileService from '@bindings/cnb.cool/dtapp/certflow/fileservicewrapp
 import * as WindowService from '@bindings/cnb.cool/dtapp/certflow/windowservicewrapper'
 import * as AutostartService from '@bindings/cnb.cool/dtapp/certflow/autostartservicewrapper'
 import * as SystemService from '@bindings/cnb.cool/dtapp/certflow/systemservicewrapper'
+import * as BrowserService from '@bindings/cnb.cool/dtapp/certflow/browserservicewrapper'
 import * as DataService from '@bindings/cnb.cool/dtapp/certflow/internal/data'
 import { copyToClipboard } from '../utils/clipboard'
 import type {
@@ -33,7 +34,7 @@ import type {
 import { useThemeStore } from '../stores/theme'
 import { useI18nStore } from '../stores/i18n'
 import { LOCALE_ZH_CN, LOCALE_EN_US, LOCALE_AUTO, type Locale } from '../locales/locale'
-import { initMessage, showMessage } from '../utils/message'
+import { initMessage, showMessage, translateBackend } from '../utils/message'
 
 // 内部使用的类型：确保数组不为 null
 type SafeDNSConfig = Omit<DNSConfig, 'servers'> & { servers: string[] }
@@ -391,6 +392,32 @@ const handleImportData = async () => {
   })
 }
 
+// 打开发布页：按构建来源（CNB / GitHub）由后端返回对应地址
+const openReleasePage = async () => {
+  try {
+    const url = await SettingsService.GetReleaseURL()
+    if (!url) return
+    await BrowserService.OpenURL(url)
+  } catch (e) {
+    showMessage(String(e), 'error')
+  }
+}
+
+// 检查更新失败：弹对话框展示失败/错误信息，确认后前往发布页
+const showUpdateCheckError = (e: unknown) => {
+  const raw = e instanceof Error ? e.message : String(e)
+  const detail = translateBackend(raw) || raw
+  dialog.error({
+    title: t('settings.about.updateCheckFailed'),
+    content: detail,
+    positiveText: t('settings.about.openReleasePage'),
+    negativeText: t('common.close'),
+    onPositiveClick: async () => {
+      await openReleasePage()
+    },
+  })
+}
+
 const handleCheckUpdate = async () => {
   checkingUpdate.value = true
   try {
@@ -406,7 +433,7 @@ const handleCheckUpdate = async () => {
       version ? 'info' : 'success',
     )
   } catch (e) {
-    showMessage(String(e), 'error')
+    showUpdateCheckError(e)
   } finally {
     checkingUpdate.value = false
   }

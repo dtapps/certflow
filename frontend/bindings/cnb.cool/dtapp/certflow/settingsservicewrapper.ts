@@ -25,6 +25,14 @@ export function CheckForUpdates(): $CancellablePromise<string> {
 }
 
 /**
+ * GetReleaseURL 返回当前构建来源（RepoSource）对应的发布页面地址（CNB / GitHub）。
+ * 检查更新失败时前端用该地址引导用户前往发布页手动下载。
+ */
+export function GetReleaseURL(): $CancellablePromise<string> {
+    return $Call.ByID(3970803977);
+}
+
+/**
  * GetSettings 获取当前设置
  */
 export function GetSettings(): $CancellablePromise<settings$0.Settings> {

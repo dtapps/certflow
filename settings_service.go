@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/logging"
 	"cnb.cool/dtapp/certflow/internal/settings"
@@ -52,6 +53,15 @@ func (s *SettingsServiceWrapper) CheckForUpdates() (string, error) {
 		return "", nil
 	}
 	return rel.Version, nil
+}
+
+// GetReleaseURL 返回当前构建来源（RepoSource）对应的发布页面地址（CNB / GitHub）。
+// 检查更新失败时前端用该地址引导用户前往发布页手动下载。
+func (s *SettingsServiceWrapper) GetReleaseURL() string {
+	if buildinfo.IsCNB() {
+		return "https://cnb.cool/dtapp/certflow/-/releases"
+	}
+	return "https://github.com/dtapps/certflow/releases"
 }
 
 // SaveSettings 保存设置
