@@ -48,7 +48,7 @@ func (s *AutostartServiceWrapper) Enable() error {
 	if errors.Is(fallbackErr, errAutostartFallbackUnsupported) {
 		return err
 	}
-	return fmt.Errorf("%w; %v", err, fallbackErr)
+	return fmt.Errorf("%w; %w", err, fallbackErr)
 }
 
 // Disable 禁用开机自启
@@ -63,7 +63,7 @@ func (s *AutostartServiceWrapper) Disable() error {
 	}
 	if fallbackErr != nil {
 		if wailsErr != nil {
-			return fmt.Errorf("%w; %v", wailsErr, fallbackErr)
+			return fmt.Errorf("%w; %w", wailsErr, fallbackErr)
 		}
 		return fallbackErr
 	}
