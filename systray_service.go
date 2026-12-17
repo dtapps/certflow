@@ -143,7 +143,7 @@ func (s *SysTrayService) buildAppMenu() {
 	helpSubmenu := menu.AddSubmenu(i18n.T("menu.help"))
 	helpSubmenu.Add(i18n.T("menu.about")).
 		OnClick(func(ctx *application.Context) {
-			aboutMsg := fmt.Sprintf("CertFlow\n\n%s: %s", i18n.T("settings.about.version"), buildinfo.Version)
+			aboutMsg := fmt.Sprintf("%s\n\n%s: %s", buildinfo.AppName, i18n.T("settings.about.version"), buildinfo.Version)
 			if buildinfo.GitCommit != "" {
 				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.gitCommit"), buildinfo.GitCommit)
 			}

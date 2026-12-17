@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ent/authmethod"
 )
 
@@ -59,7 +60,7 @@ func TestGetWebAuthn(t *testing.T) {
 	if wa == nil {
 		t.Fatal("WebAuthn 实例不应为空")
 	}
-	if wa.Config.RPID != "localhost" || wa.Config.RPDisplayName != "CertFlow" {
+	if wa.Config.RPID != "localhost" || wa.Config.RPDisplayName != buildinfo.AppName {
 		t.Fatalf("WebAuthn 配置不符: %+v", wa.Config)
 	}
 }

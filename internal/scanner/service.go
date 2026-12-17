@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ent"
 	"cnb.cool/dtapp/certflow/internal/ent/scanresult"
 	"cnb.cool/dtapp/certflow/internal/i18n"
@@ -125,7 +126,7 @@ func (s *ScannerService) Scan(ctx context.Context, input ScanInput) (*ScanResult
 		result.ErrorMessage = err.Error()
 		logging.Error(i18n.T("log.scanner_req_failed", "Error", err))
 	} else {
-		req.Header.Set("User-Agent", "CertFlow/1.0")
+		req.Header.Set("User-Agent", buildinfo.AppName+"/1.0")
 		resp, err := client.Do(req)
 		if err != nil {
 			result.ErrorMessage = err.Error()
@@ -170,7 +171,7 @@ func (s *ScannerService) extractCertInfo(domain string, port int, client *http.C
 		result.ErrorMessage = err.Error()
 		return
 	}
-	req.Header.Set("User-Agent", "CertFlow/1.0")
+	req.Header.Set("User-Agent", buildinfo.AppName+"/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {

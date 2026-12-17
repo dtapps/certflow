@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/db"
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/sqlite"
-
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -163,7 +163,7 @@ func (s *Service) ExportData() (string, error) {
 	savePath, err := s.app.Dialog.SaveFile().
 		SetMessage(i18n.T("settings.data.export")).
 		SetFilename("certflow-backup.zip").
-		AddFilter("CertFlow 备份", "*.zip").
+		AddFilter(buildinfo.AppName+" 备份", "*.zip").
 		PromptForSingleSelection()
 	if err != nil {
 		return "", fmt.Errorf("%s", i18n.T("error.backup_failed", "Error", err))
@@ -186,7 +186,7 @@ func (s *Service) ImportData() error {
 	}
 	zipPath, err := s.app.Dialog.OpenFile().
 		SetTitle(i18n.T("settings.data.import")).
-		AddFilter("CertFlow 备份", "*.zip").
+		AddFilter(buildinfo.AppName+" 备份", "*.zip").
 		PromptForSingleSelection()
 	if err != nil {
 		return fmt.Errorf("%s", i18n.T("error.import_failed", "Error", err))

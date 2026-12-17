@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ent"
 	"cnb.cool/dtapp/certflow/internal/ent/authmethod"
 	"cnb.cool/dtapp/certflow/internal/i18n"
@@ -48,7 +49,7 @@ func (s *AuthService) SetupTOTP() (*TOTPSetupResult, error) {
 
 	// 生成 TOTP 密钥
 	key, err := totp.Generate(totp.GenerateOpts{
-		Issuer:      "CertFlow",
+		Issuer:      buildinfo.AppName,
 		AccountName: "user",
 	})
 	if err != nil {
@@ -67,7 +68,7 @@ func (s *AuthService) SetupTOTP() (*TOTPSetupResult, error) {
 	// 保存 TOTP 凭据
 	_, err = s.db.TOTPCredential.Create().
 		SetSecret(key.Secret()).
-		SetIssuer("CertFlow").
+		SetIssuer(buildinfo.AppName).
 		SetAccountName("user").
 		SetAuthMethod(am).
 		Save(ctx)
@@ -82,7 +83,7 @@ func (s *AuthService) SetupTOTP() (*TOTPSetupResult, error) {
 	return &TOTPSetupResult{
 		Secret:      key.Secret(),
 		URL:         key.URL(),
-		Issuer:      "CertFlow",
+		Issuer:      buildinfo.AppName,
 		AccountName: "user",
 	}, nil
 }
@@ -227,7 +228,7 @@ func (s *AuthService) GetTOTPInfo() (*TOTPInfo, error) {
 
 	info := &TOTPInfo{
 		IsConfigured: true,
-		Issuer:       "CertFlow",
+		Issuer:       buildinfo.AppName,
 		AccountName:  "user",
 		CreatedAt:    am.CreatedAt.Format(time.RFC3339),
 	}

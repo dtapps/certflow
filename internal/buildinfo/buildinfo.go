@@ -22,6 +22,10 @@ var (
 	BuildTime = ""
 )
 
+// AppName 应用名称。窗口标题、User-Agent、Passkey / TOTP 发行方、关于对话框等
+// 需要展示应用名的地方统一引用本常量，避免各处散落硬编码。
+const AppName = "CertFlow"
+
 // IsDev 是否为开发模式：版本号仍是本地默认值 "0.0.0"（发布构建会注入真实版本）。
 func IsDev() bool { return Version == "0.0.0" }
 

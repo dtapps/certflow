@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ent"
 	"cnb.cool/dtapp/certflow/internal/ent/ca"
 	"cnb.cool/dtapp/certflow/internal/i18n"
@@ -383,7 +384,7 @@ func (s *CAService) CheckDirectoryURL(ctx context.Context, rawURL string) (strin
 	if err != nil {
 		return "", fmt.Errorf("%s", i18n.T("error.ca_invalid_url", "URL", rawURL))
 	}
-	req.Header.Set("User-Agent", "CertFlow/1.0")
+	req.Header.Set("User-Agent", buildinfo.AppName+"/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ent"
 	"cnb.cool/dtapp/certflow/internal/ent/authmethod"
 	"cnb.cool/dtapp/certflow/internal/ent/passkeycredential"
@@ -75,7 +76,7 @@ func (u *webauthnUser) WebAuthnCredentials() []webauthn.Credential {
 // getWebAuthn 获取 WebAuthn 实例
 func (s *AuthService) getWebAuthn() (*webauthn.WebAuthn, error) {
 	return webauthn.New(&webauthn.Config{
-		RPDisplayName: "CertFlow",
+		RPDisplayName: buildinfo.AppName,
 		RPID:          "localhost",
 		RPOrigins:     []string{"wails://localhost"},
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
@@ -110,7 +111,7 @@ func (s *AuthService) StartPasskeyRegistration() (*PasskeyRegistrationResponse, 
 
 	user := &webauthnUser{
 		id:          []byte("certflow-user"),
-		displayName: "CertFlow User",
+		displayName: buildinfo.AppName + " User",
 		name:        "user",
 	}
 

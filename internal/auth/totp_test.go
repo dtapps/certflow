@@ -8,10 +8,10 @@ import (
 
 	"github.com/pquerna/otp/totp"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ent/authmethod"
 	"cnb.cool/dtapp/certflow/internal/ent/enttest"
 	"cnb.cool/dtapp/certflow/internal/sqlite"
-
 	"entgo.io/ent/dialect"
 )
 
@@ -48,7 +48,7 @@ func TestSetupTOTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("首次设置失败: %v", err)
 	}
-	if res.Secret == "" || res.Issuer != "CertFlow" || res.AccountName != "user" {
+	if res.Secret == "" || res.Issuer != buildinfo.AppName || res.AccountName != "user" {
 		t.Fatalf("设置结果不符: %+v", res)
 	}
 	if res.URL == "" || len(res.Secret) < 16 {
@@ -220,7 +220,7 @@ func TestGetTOTPInfo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取失败: %v", err)
 	}
-	if !info.IsConfigured || info.Issuer != "CertFlow" || info.AccountName != "user" {
+	if !info.IsConfigured || info.Issuer != buildinfo.AppName || info.AccountName != "user" {
 		t.Fatalf("信息不符: %+v", info)
 	}
 	if info.CreatedAt == "" {

@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"entgo.io/ent/dialect"
-
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/ent/enttest"
 	"cnb.cool/dtapp/certflow/internal/sqlite"
+	"entgo.io/ent/dialect"
 )
 
 func newTestScanner(t *testing.T) *ScannerService {
@@ -64,7 +64,7 @@ func TestScan_EmptyDomain_NotPersisted(t *testing.T) {
 // 用 http 类型是为了避开 TLS 校验（扫描器用的是系统信任链，自签证书必然握手失败）。
 func TestScan_HTTP(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("User-Agent") != "CertFlow/1.0" {
+		if r.Header.Get("User-Agent") != buildinfo.AppName+"/1.0" {
 			t.Errorf("User-Agent 不符: %q", r.Header.Get("User-Agent"))
 		}
 		_, _ = w.Write([]byte("ok"))

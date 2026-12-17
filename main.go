@@ -232,7 +232,7 @@ func main() {
 
 	// 创建 Wails 应用
 	app := application.New(application.Options{
-		Name:        "CertFlow",
+		Name:        buildinfo.AppName,
 		Description: i18n.T("app.description"),
 		// 单实例限制：应用只允许运行一个实例。当用户重复点击图标启动第二个
 		// 实例时，第二个实例会通知第一个实例并自行退出，第一个实例负责将已有
