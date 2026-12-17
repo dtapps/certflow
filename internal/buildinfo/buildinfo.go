@@ -22,8 +22,8 @@ var (
 	BuildTime = ""
 )
 
-// IsDev 是否为开发模式：版本号仍是本地默认值 "dev"（发布构建会注入真实版本）。
-func IsDev() bool { return Version == "dev" }
+// IsDev 是否为开发模式：版本号仍是本地默认值 "0.0.0"（发布构建会注入真实版本）。
+func IsDev() bool { return Version == "0.0.0" }
 
 // IsCNB 当前二进制是否由 CNB 平台构建发布。
 func IsCNB() bool { return RepoSource == "cnb" }
