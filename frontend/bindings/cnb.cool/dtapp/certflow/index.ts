@@ -47,6 +47,7 @@ export {
 export type {
     ApplyCertRequest,
     ApplyCertResult,
+    BuildInfo,
     CAListItem,
     CAUpdateRequest,
     CertificateDetails,

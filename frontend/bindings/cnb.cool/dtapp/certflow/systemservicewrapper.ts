@@ -14,6 +14,17 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as application$0 from "../../../github.com/wailsapp/wails/v3/pkg/application/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
+/**
+ * GetBuildInfo 获取运行平台、构建与运行时版本信息。
+ */
+export function GetBuildInfo(): $CancellablePromise<$models.BuildInfo> {
+    return $Call.ByID(1149452429);
+}
+
 /**
  * GetEnvironmentInfo 获取系统环境信息（OS/Arch/Debug/OSInfo/PlatformInfo）。
  * 按 Wails v3 官方最佳实践缓存到 envInfo：首次调用 app.Env.Info() 并缓存，

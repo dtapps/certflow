@@ -18,6 +18,8 @@ var (
 	CnbToken = ""
 	// GitCommit 构建时注入的提交哈希（Wake 按 wails.yaml 的 commit_symbol 注入，本地为空）。
 	GitCommit = ""
+	// BuildTime 构建时间（UTC RFC3339，构建时经 ldflags 注入；本地未注入为空）。
+	BuildTime = ""
 )
 
 // IsDev 是否为开发模式：版本号仍是本地默认值 "dev"（发布构建会注入真实版本）。

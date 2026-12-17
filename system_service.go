@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"runtime"
 
 	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/i18n"
@@ -10,6 +11,16 @@ import (
 	"cnb.cool/dtapp/certflow/internal/useragent"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+// BuildInfo 应用构建与运行时信息（设置页「关于」展示用）。
+type BuildInfo struct {
+	OS           string `json:"os"`
+	Arch         string `json:"arch"`
+	GitCommit    string `json:"git_commit"`
+	BuildTime    string `json:"build_time"`
+	GoVersion    string `json:"go_version"`
+	WailsVersion string `json:"wails_version"`
+}
 
 // SystemServiceWrapper 提供系统信息（主题等）
 type SystemServiceWrapper struct {
@@ -60,6 +71,18 @@ func (s *SystemServiceWrapper) GetEnvironmentInfo() application.EnvironmentInfo 
 // GetVersion 获取应用版本号
 func (s *SystemServiceWrapper) GetVersion() string {
 	return buildinfo.Version
+}
+
+// GetBuildInfo 获取运行平台、构建与运行时版本信息。
+func (s *SystemServiceWrapper) GetBuildInfo() BuildInfo {
+	return BuildInfo{
+		OS:           runtime.GOOS,
+		Arch:         runtime.GOARCH,
+		GitCommit:    buildinfo.ResolvedGitCommit(),
+		BuildTime:    buildinfo.ResolvedBuildTime(),
+		GoVersion:    buildinfo.GoVersion(),
+		WailsVersion: buildinfo.WailsVersion(),
+	}
 }
 
 // SetUserAgent 设置全局 User-Agent（前端启动时传入 WebView 的 navigator.userAgent）。

@@ -92,6 +92,18 @@ export interface ApplyCertResult {
 }
 
 /**
+ * BuildInfo 应用构建与运行时信息（设置页「关于」展示用）。
+ */
+export interface BuildInfo {
+    "os": string;
+    "arch": string;
+    "git_commit": string;
+    "build_time": string;
+    "go_version": string;
+    "wails_version": string;
+}
+
+/**
  * CAListItem CA 列表项（前端展示用）
  */
 export interface CAListItem {

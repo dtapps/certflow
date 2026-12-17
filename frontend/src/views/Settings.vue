@@ -28,10 +28,12 @@ import * as BrowserService from '@bindings/cnb.cool/dtapp/certflow/browserservic
 import * as DockService from '@bindings/cnb.cool/dtapp/certflow/dockservicewrapper'
 import * as DataService from '@bindings/cnb.cool/dtapp/certflow/internal/data'
 import { copyToClipboard } from '../utils/clipboard'
+import { formatDateTime } from '../utils/format'
 import type {
   Settings,
   DNSConfig,
 } from '@bindings/cnb.cool/dtapp/certflow/internal/settings/models'
+import type { BuildInfo } from '@bindings/cnb.cool/dtapp/certflow/models'
 import { useThemeStore } from '../stores/theme'
 import { useI18nStore } from '../stores/i18n'
 import { LOCALE_ZH_CN, LOCALE_EN_US, LOCALE_AUTO, type Locale } from '../locales/locale'
@@ -75,6 +77,38 @@ const isMacOS = ref(false)
 const loading = ref(false)
 const checkingUpdate = ref(false)
 const appVersion = ref('')
+const buildInfo = ref<BuildInfo>({
+  os: '',
+  arch: '',
+  git_commit: '',
+  build_time: '',
+  go_version: '',
+  wails_version: '',
+})
+
+const osLabel = computed(() => {
+  switch (buildInfo.value.os) {
+    case 'darwin':
+      return 'macOS'
+    case 'windows':
+      return 'Windows'
+    case 'linux':
+      return 'Linux'
+    default:
+      return buildInfo.value.os || '-'
+  }
+})
+
+const gitCommitLabel = computed(() => {
+  const commit = buildInfo.value.git_commit
+  if (!commit) return '-'
+  return commit.length > 7 ? commit.slice(0, 7) : commit
+})
+
+const buildTimeLabel = computed(() => {
+  const time = buildInfo.value.build_time
+  return time ? formatDateTime(time) : '-'
+})
 
 // 日志查看器状态
 const logFiles = ref<string[]>([])
@@ -611,6 +645,12 @@ onMounted(async () => {
   } catch (e) {
     /* ignore */
   }
+  // 获取运行平台、构建与运行时信息
+  try {
+    buildInfo.value = await SystemService.GetBuildInfo()
+  } catch (e) {
+    /* ignore */
+  }
 })
 </script>
 
@@ -994,49 +1034,97 @@ onMounted(async () => {
       <!-- 关于 -->
       <n-card :title="t('settings.about.title')" size="small" class="mt-4">
         <div class="space-y-3">
-          <div class="flex justify-between py-2">
-            <span class="opacity-50">{{ t('settings.about.name') }}</span><span>CertFlow</span>
-          </div>
-          <div class="flex justify-between py-2">
-            <span class="opacity-50">{{ t('settings.about.version') }}</span><span>{{
-              appVersion || 'unknown'
-            }}</span>
-          </div>
-          <div class="flex items-center justify-between py-2">
-            <div>
-              <span class="opacity-50">{{ t('settings.about.prerelease') }}</span>
-              <p class="text-xs opacity-40 mt-0.5">{{ t('settings.about.prerelease.desc') }}</p>
+          <div class="space-y-1">
+            <div class="text-xs font-medium opacity-40">
+              {{ t('settings.about.versionInfo') }}
             </div>
-            <n-switch v-model:value="settings.prerelease" />
-          </div>
-          <div class="flex items-center justify-between py-2">
-            <div>
-              <span class="opacity-50">{{ t('settings.about.checkInterval') }}</span>
-              <p class="text-xs opacity-40 mt-0.5">
-                {{ t('settings.about.checkInterval.desc') }}
-              </p>
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.name') }}</span><span>CertFlow</span>
             </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <n-input-number
-                v-model:value="settings.update_check_interval"
-                :min="0"
-                :max="720"
-                class="w-24"
-              />
-              <span class="text-sm opacity-60">{{ t('settings.about.checkInterval.unit') }}</span>
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.version') }}</span><span>{{
+                appVersion || '-'
+              }}</span>
             </div>
           </div>
-          <div class="flex items-center justify-between py-2">
-            <div>
-              <span class="opacity-50">{{ t('settings.about.autoRestart') }}</span>
-              <p class="text-xs opacity-40 mt-0.5">{{ t('settings.about.autoRestart.desc') }}</p>
+
+          <div class="pt-2 border-t border-neutral-200 dark:border-neutral-700 space-y-1">
+            <div class="text-xs font-medium opacity-40">
+              {{ t('settings.about.platform') }}
             </div>
-            <n-switch v-model:value="settings.auto_restart" />
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.os') }}</span><span>{{ osLabel }}</span>
+            </div>
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.arch') }}</span><span>{{
+                buildInfo.arch || '-'
+              }}</span>
+            </div>
           </div>
+
+          <div class="pt-2 border-t border-neutral-200 dark:border-neutral-700 space-y-1">
+            <div class="text-xs font-medium opacity-40">{{ t('settings.about.build') }}</div>
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.gitCommit') }}</span>
+              <span :title="buildInfo.git_commit">{{ gitCommitLabel }}</span>
+            </div>
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.buildTime') }}</span>
+              <span :title="buildInfo.build_time">{{ buildTimeLabel }}</span>
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-neutral-200 dark:border-neutral-700 space-y-1">
+            <div class="text-xs font-medium opacity-40">{{ t('settings.about.runtime') }}</div>
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.goVersion') }}</span><span>{{
+                buildInfo.go_version || '-'
+              }}</span>
+            </div>
+            <div class="flex justify-between py-1">
+              <span class="opacity-50">{{ t('settings.about.wailsVersion') }}</span><span>{{
+                buildInfo.wails_version || '-'
+              }}</span>
+            </div>
+          </div>
+
           <div class="pt-2 border-t border-neutral-200 dark:border-neutral-700">
-            <n-button secondary block :loading="checkingUpdate" @click="handleCheckUpdate">
-              {{ t('settings.about.checkUpdate') }}
-            </n-button>
+            <div class="flex items-center justify-between py-2">
+              <div>
+                <span class="opacity-50">{{ t('settings.about.prerelease') }}</span>
+                <p class="text-xs opacity-40 mt-0.5">{{ t('settings.about.prerelease.desc') }}</p>
+              </div>
+              <n-switch v-model:value="settings.prerelease" />
+            </div>
+            <div class="flex items-center justify-between py-2">
+              <div>
+                <span class="opacity-50">{{ t('settings.about.checkInterval') }}</span>
+                <p class="text-xs opacity-40 mt-0.5">
+                  {{ t('settings.about.checkInterval.desc') }}
+                </p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <n-input-number
+                  v-model:value="settings.update_check_interval"
+                  :min="0"
+                  :max="720"
+                  class="w-24"
+                />
+                <span class="text-sm opacity-60">{{ t('settings.about.checkInterval.unit') }}</span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between py-2">
+              <div>
+                <span class="opacity-50">{{ t('settings.about.autoRestart') }}</span>
+                <p class="text-xs opacity-40 mt-0.5">{{ t('settings.about.autoRestart.desc') }}</p>
+              </div>
+              <n-switch v-model:value="settings.auto_restart" />
+            </div>
+            <div class="pt-2 border-t border-neutral-200 dark:border-neutral-700">
+              <n-button secondary block :loading="checkingUpdate" @click="handleCheckUpdate">
+                {{ t('settings.about.checkUpdate') }}
+              </n-button>
+            </div>
           </div>
         </div>
       </n-card>
