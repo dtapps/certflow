@@ -97,7 +97,6 @@ github.com/alibabacloud-go/alibabacloud-gateway-spi v0.0.5 h1:zE8vH9C7JiZLNJJQ5O
 github.com/alibabacloud-go/alibabacloud-gateway-spi v0.0.5/go.mod h1:tWnyE9AjF8J8qqLk645oUmVUnFybApTQWklQmi5tY6g=
 github.com/alibabacloud-go/cas-20200407/v3 v3.0.4 h1:ngRlctbt135zoujwX0lXSv9m4h1/bmg/yalQS0z1EWc=
 github.com/alibabacloud-go/cas-20200407/v3 v3.0.4/go.mod h1:6n9MZ9SH3HlSzfe2oKwjOqhJx3dxvW2gMDO+lq8t9U4=
-github.com/alibabacloud-go/cas-20200407/v4 v4.8.0/go.mod h1:9MgyH4r15t5ZsH7Xws1sGiJza21X8fHGd99BjzY1mUI=
 github.com/alibabacloud-go/cdn-20180510/v5 v5.2.2 h1:+KJOPukTM+xMyiLOW5qBwYKG2df3Ar7coRsqc1juKO8=
 github.com/alibabacloud-go/cdn-20180510/v5 v5.2.2/go.mod h1:GnPiPL3HlzCi8SGiLiVgKrAFkP1vTtcF4yGtjsl4wfo=
 github.com/alibabacloud-go/darabonba-array v0.1.0/go.mod h1:BLKxr0brnggqOJPqT09DFJ8g3fsDshapUD3C3aOEFaI=
@@ -711,15 +710,14 @@ github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.173/go.mod 
 github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.206/go.mod h1:r5r4xbfxSaeR04b166HGsBa/R4U3SueirEUpXGuw+Q0=
 github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.226/go.mod h1:r5r4xbfxSaeR04b166HGsBa/R4U3SueirEUpXGuw+Q0=
 github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.229/go.mod h1:r5r4xbfxSaeR04b166HGsBa/R4U3SueirEUpXGuw+Q0=
-github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.230/go.mod h1:r5r4xbfxSaeR04b166HGsBa/R4U3SueirEUpXGuw+Q0=
-github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.233 h1:yE8/uzKki9fyTyWJh+zybWeJR3RdAD+FNBjm4T79FpM=
-github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.233/go.mod h1:r5r4xbfxSaeR04b166HGsBa/R4U3SueirEUpXGuw+Q0=
+github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.234 h1:FB+N8/q/snRNUxAAS0DQhTg1UnihHePI9SitAqNT7mQ=
+github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.234/go.mod h1:r5r4xbfxSaeR04b166HGsBa/R4U3SueirEUpXGuw+Q0=
 github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1 h1:zfDYrQ0US6kiMrLrl0QB5r+HZrJoZTbXC/4YQ0lwaes=
 github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1/go.mod h1:vyzaMSWRQF17oo4QZkKppd84MJs97EKp/WyQGE5s/kM=
 github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206 h1:63G5mlyCe9mVB8Uq6Z5YteSIP55xD8gY5nl2mErYqBM=
 github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206/go.mod h1:Z9mb61JCaRamry2Uq1KplI08XohwfjQ5NI4str2azRQ=
-github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.230 h1:bg4cDHwWW/y0TNxA4SdAYI/0c8C7cSpkxoBIxplPG20=
-github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.230/go.mod h1:/wkyacpoJN6nu6iKUxrNY/D/e0yleZc4ucXbwfTvyYc=
+github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.234 h1:BuszqIG6sc2mq3jaH2j9B6N7YTZyHIa83jpNNC+NaCo=
+github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.234/go.mod h1:Ioo15IiIhvNGdF5q6a5g0+56j8OEqpKy2+hbW/prFTU=
 github.com/tinylib/msgp v1.6.5 h1:iAH6XTP7BpzErjBZlujJQXxA+GmRi2YWs6M4KdLtNbE=
 github.com/tinylib/msgp v1.6.5/go.mod h1:RSp0LW9oSxFut3KzESt5Voq4GVWyS+PSulT77roAqEA=
 github.com/tjfoc/gmsm v1.3.2/go.mod h1:HaUcFuY0auTiaHB9MHFGCPx5IaLhTUd2atbCFBQXn9w=
