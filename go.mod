@@ -8,6 +8,7 @@ require (
 	cnb.cool/cnb/sdk/go-cnb v1.29.15
 	entgo.io/ent v0.14.6
 	github.com/alibabacloud-go/cas-20200407/v3 v3.0.4
+	github.com/alibabacloud-go/cas-20200407/v4 v4.8.0
 	github.com/alibabacloud-go/cdn-20180510/v5 v5.2.2
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.7
 	github.com/alibabacloud-go/dcdn-20180115/v4 v4.1.0
