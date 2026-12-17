@@ -290,7 +290,7 @@ const logFileOptions = computed(() =>
     </div>
 
     <!-- 日志内容 -->
-    <div class="flex-1 overflow-auto p-4 font-mono text-sm leading-relaxed">
+    <div class="flex-1 overflow-auto p-4 font-mono text-sm leading-relaxed selectable-text">
       <n-spin :show="loading">
         <div
           v-if="!loading && filteredLines.length === 0"

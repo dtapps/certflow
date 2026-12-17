@@ -1,12 +1,13 @@
 const EDITABLE_SELECTOR = 'input, textarea, [contenteditable="true"], [contenteditable=""]'
+const NATIVE_CONTEXT_SELECTOR = `${EDITABLE_SELECTOR}, .selectable-text`
 
-function isEditable(target: EventTarget | null): boolean {
-  return target instanceof Element && !!target.closest(EDITABLE_SELECTOR)
+function isContextAllowed(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest(NATIVE_CONTEXT_SELECTOR)
 }
 
 export function installNativeBehavior(): void {
   document.addEventListener('contextmenu', (e) => {
-    if (!isEditable(e.target)) e.preventDefault()
+    if (!isContextAllowed(e.target)) e.preventDefault()
   })
 
   document.addEventListener('auxclick', (e) => {

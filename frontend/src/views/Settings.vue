@@ -1141,7 +1141,7 @@ onMounted(async () => {
               </n-button>
             </div>
           </div>
-          <div class="log-content" :style="logContentStyle">
+          <div class="log-content selectable-text" :style="logContentStyle">
             <span v-if="logContent">{{ logContent }}</span>
             <span v-else class="opacity-50">{{ t('settings.log.noContent') }}</span>
           </div>

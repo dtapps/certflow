@@ -73,7 +73,9 @@
   input,
   textarea,
   [contenteditable='true'],
-  [contenteditable=''] {
+  [contenteditable=''],
+  .selectable-text,
+  .selectable-text * {
     -webkit-user-select: text !important;
     user-select: text !important;
   }
