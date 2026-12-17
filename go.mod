@@ -8,7 +8,6 @@ require (
 	cnb.cool/cnb/sdk/go-cnb v1.29.15
 	entgo.io/ent v0.14.6
 	github.com/alibabacloud-go/cas-20200407/v3 v3.0.4
-	github.com/alibabacloud-go/cas-20200407/v4 v4.8.0
 	github.com/alibabacloud-go/cdn-20180510/v5 v5.2.2
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.7
 	github.com/alibabacloud-go/dcdn-20180115/v4 v4.1.0
@@ -30,10 +29,10 @@ require (
 	github.com/pquerna/otp v1.5.0
 	github.com/spf13/viper v1.21.0
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/cdn v1.3.173
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.233
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.234
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.230
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.234
 	github.com/volcengine/volc-sdk-golang v1.0.262
 	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261216
 	go.dtapp.net/library/contrib/http_log v1.0.13
