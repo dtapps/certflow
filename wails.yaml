@@ -104,6 +104,8 @@ profiles:
 packages:
   dmg:
     file_icon: assets/appicon.icns
+    files:
+      Sign.command: scripts/sign-macos.command
   msix:
     publisher: CN=dtapps Code Signing
 
