@@ -442,7 +442,7 @@ func main() {
 	systraySvc.setSettingsService(settingsService)
 	systraySvc.setAutostartService(autostartSvc)
 
-	// 语言切换后重建托盘菜单：菜单文案在 buildMenu 时经 i18n.T 求值，需重新构建才会跟随新语言。
+	// 语言切换后重建托盘与应用菜单：菜单文案在构建时经 i18n.T 求值，需重新构建才会跟随新语言。
 	// 两条路径都覆盖：前端 SaveSettings 回调 + 外部改配置文件的 OnChange。
 	settingsSvc.SetLocaleChangedCallback(systraySvc.RefreshMenu)
 	refreshTrayMenuOnLocale = systraySvc.RefreshMenu
@@ -450,76 +450,8 @@ func main() {
 	// 设置系统服务的主窗口引用
 	systemSvc.setMainWindow(mainWindow)
 
-	// 创建应用菜单（含检查更新和设置）
-	appMenu := app.Menu.New()
-	appSubmenu := appMenu.AddSubmenu(i18n.T("menu.app"))
-	appSubmenu.Add(i18n.T("menu.settings")).
-		OnClick(func(ctx *application.Context) {
-			// 通知前端导航到设置页面（Wails v3 Emit 返回事件是否被取消，true 表示未送达）
-			if cancelled := app.Event.Emit(events.EventNavigate, events.NavigatePayload{
-				Path: "/settings",
-			}); cancelled {
-				logging.Warn("%s", i18n.T("error.navigate_failed"))
-			}
-		})
-	appSubmenu.Add(i18n.T("menu.checkUpdate")).
-		OnClick(func(ctx *application.Context) {
-			go func() {
-				// 兜底：避免 Wails Updater 原生层（macOS Sparkle 等）崩溃
-				// 通过未 recover 的 panic 拖死整个主进程（表现为点击后进程静默消失）。
-				defer func() {
-					if r := recover(); r != nil {
-						logging.Error("%s: %v", i18n.T("log.updater_check_panic"), r)
-					}
-				}()
-				if err := app.Updater.CheckAndInstall(context.Background()); err != nil {
-					logging.Warn("%s: %v", i18n.T("log.updater_check_failed"), err)
-				} else {
-					logging.Info("%s", i18n.T("log.updater_check_done"))
-				}
-			}()
-		})
-	appSubmenu.AddSeparator()
-	appSubmenu.Add(i18n.T("systray.applyCert")).
-		OnClick(func(ctx *application.Context) {
-			// 通知前端导航到申请证书页面
-			if cancelled := app.Event.Emit(events.EventNavigate, events.NavigatePayload{
-				Path: "/certificates/apply",
-			}); cancelled {
-				logging.Warn("%s", i18n.T("error.navigate_failed"))
-			}
-		})
-	appSubmenu.Add(i18n.T("systray.scan")).
-		OnClick(func(ctx *application.Context) {
-			// 通知前端导航到证书扫描页面
-			if cancelled := app.Event.Emit(events.EventNavigate, events.NavigatePayload{Path: "/scan"}); cancelled {
-				logging.Warn("%s", i18n.T("error.navigate_failed"))
-			}
-		})
-	appSubmenu.AddSeparator()
-	appSubmenu.Add(i18n.T("systray.quit")).
-		OnClick(func(ctx *application.Context) {
-			app.Quit()
-		})
-
-	// 标准编辑菜单（撤销/重做/剪切/复制/粘贴/全选）。macOS 上系统快捷键
-	//（Cmd+C/V/X/A/Z 等）是通过菜单项的 accelerator 路由到 WebView 的，
-	// 缺失该菜单会导致应用内复制、粘贴等失效。
-	appMenu.AddRole(application.EditMenu)
-
-	helpSubmenu := appMenu.AddSubmenu(i18n.T("menu.help"))
-	helpSubmenu.Add(i18n.T("menu.about")).
-		OnClick(func(ctx *application.Context) {
-			aboutMsg := fmt.Sprintf("CertFlow\n\n%s: %s", i18n.T("settings.about.version"), buildinfo.Version)
-			if buildinfo.GitCommit != "" {
-				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.gitCommit"), buildinfo.GitCommit)
-			}
-			app.Dialog.Info().
-				SetTitle(i18n.T("menu.about")).
-				SetMessage(aboutMsg).
-				Show()
-		})
-	app.Menu.SetApplicationMenu(appMenu)
+	// 创建应用菜单（菜单项与系统托盘菜单共用同一份构建逻辑）
+	systraySvc.buildAppMenu()
 
 	// 启动定时任务调度器
 	ctx, cancel := context.WithCancel(context.Background())

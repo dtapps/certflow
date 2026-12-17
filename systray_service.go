@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	_ "embed"
+	"fmt"
 
+	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/events"
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/logging"
@@ -119,7 +121,43 @@ func (s *SysTrayService) buildMenu() {
 	}
 
 	menu := s.app.Menu.New()
+	s.addSharedMenuItems(menu)
+	s.systemTray.SetMenu(menu)
+}
 
+// buildAppMenu 构建（或重建）应用菜单（macOS 菜单栏 / Windows 窗口菜单）。
+// 菜单项与托盘菜单保持一致，避免两处入口的文案与勾选状态不同步。
+func (s *SysTrayService) buildAppMenu() {
+	if s.app == nil {
+		return
+	}
+
+	menu := s.app.Menu.New()
+	s.addSharedMenuItems(menu.AddSubmenu(i18n.T("menu.app")))
+
+	// 标准编辑菜单（撤销/重做/剪切/复制/粘贴/全选）。macOS 上系统快捷键
+	//（Cmd+C/V/X/A/Z 等）是通过菜单项的 accelerator 路由到 WebView 的，
+	// 缺失该菜单会导致应用内复制、粘贴等失效。
+	menu.AddRole(application.EditMenu)
+
+	helpSubmenu := menu.AddSubmenu(i18n.T("menu.help"))
+	helpSubmenu.Add(i18n.T("menu.about")).
+		OnClick(func(ctx *application.Context) {
+			aboutMsg := fmt.Sprintf("CertFlow\n\n%s: %s", i18n.T("settings.about.version"), buildinfo.Version)
+			if buildinfo.GitCommit != "" {
+				aboutMsg += fmt.Sprintf("\n%s: %s", i18n.T("settings.about.gitCommit"), buildinfo.GitCommit)
+			}
+			s.app.Dialog.Info().
+				SetTitle(i18n.T("menu.about")).
+				SetMessage(aboutMsg).
+				Show()
+		})
+	s.app.Menu.SetApplicationMenu(menu)
+}
+
+// addSharedMenuItems 追加托盘与应用菜单共用的菜单项（版本号、证书操作、开机自启、
+// 设置、更新、退出），两处入口共用一份构建逻辑。
+func (s *SysTrayService) addSharedMenuItems(menu *application.Menu) {
 	// 顶部：版本号（只读展示，禁用避免误点）
 	menu.Add(i18n.T("systray.version", "Version", displayVersion())).SetEnabled(false)
 	menu.AddSeparator()
@@ -164,7 +202,7 @@ func (s *SysTrayService) buildMenu() {
 							logging.Error("%s: %v", i18n.T("log.autostart_disable_failed"), err)
 						}
 					}
-					s.buildMenu() // 与系统真实状态同步勾选（Enable/Disable 失败时回滚）
+					s.RefreshMenu() // 与系统真实状态同步勾选（Enable/Disable 失败时回滚）
 				}()
 			})
 	}
@@ -209,7 +247,7 @@ func (s *SysTrayService) buildMenu() {
 				cur.Prerelease = ctx.IsChecked()
 				if err := s.settings.Save(cur); err != nil {
 					logging.Error("%s: %v", i18n.T("log.settings_save_failed"), err)
-					s.buildMenu() // 落盘失败：按当前配置重建，回滚勾选状态
+					s.RefreshMenu() // 落盘失败：按当前配置重建，回滚勾选状态
 				}
 			})
 	}
@@ -236,13 +274,13 @@ func (s *SysTrayService) buildMenu() {
 		OnClick(func(ctx *application.Context) {
 			s.app.Quit()
 		})
-	s.systemTray.SetMenu(menu)
 }
 
-// RefreshMenu 重建托盘菜单，使「重启并安装更新」入口随更新状态即时出现/消失。
-// 由 main.go 的 EventUpdateReady 回调调用。
+// RefreshMenu 重建托盘菜单与应用菜单，使「重启并安装更新」入口随更新状态即时出现/消失。
+// 由 main.go 的 EventUpdateReady 回调与语言切换回调调用。
 func (s *SysTrayService) RefreshMenu() {
 	s.buildMenu()
+	s.buildAppMenu()
 }
 
 // ServiceShutdown 实现 Wails 服务接口
