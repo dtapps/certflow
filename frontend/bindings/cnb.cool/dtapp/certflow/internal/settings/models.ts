@@ -151,6 +151,11 @@ export interface Settings {
     "silent_start": boolean;
 
     /**
+     * 是否显示 macOS 程序坞图标（关闭后仅保留托盘图标）
+     */
+    "show_dock_icon": boolean;
+
+    /**
      * DNS 解析配置列表
      */
     "dns_configs": DNSConfig[] | null;

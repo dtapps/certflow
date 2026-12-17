@@ -224,6 +224,12 @@ func main() {
 	// 主窗口引用（提前声明，供单实例回调闭包引用）
 	var mainWindow *application.WebviewWindow
 
+	// 程序坞图标开关：关闭时使用 Accessory 策略，不显示 Dock 图标，仅保留托盘图标。
+	activationPolicy := application.ActivationPolicyRegular
+	if !settings.ShowDockIcon {
+		activationPolicy = application.ActivationPolicyAccessory
+	}
+
 	// 创建 Wails 应用
 	app := application.New(application.Options{
 		Name:        "CertFlow",
@@ -275,6 +281,7 @@ func main() {
 			Handler: application.AssetFileServerFS(assets),
 		},
 		Mac: application.MacOptions{
+			ActivationPolicy: activationPolicy,
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 	})

@@ -25,6 +25,7 @@ import * as WindowService from '@bindings/cnb.cool/dtapp/certflow/windowservicew
 import * as AutostartService from '@bindings/cnb.cool/dtapp/certflow/autostartservicewrapper'
 import * as SystemService from '@bindings/cnb.cool/dtapp/certflow/systemservicewrapper'
 import * as BrowserService from '@bindings/cnb.cool/dtapp/certflow/browserservicewrapper'
+import * as DockService from '@bindings/cnb.cool/dtapp/certflow/dockservicewrapper'
 import * as DataService from '@bindings/cnb.cool/dtapp/certflow/internal/data'
 import { copyToClipboard } from '../utils/clipboard'
 import type {
@@ -58,6 +59,7 @@ const defaultSettings: SafeSettings = {
   update_check_interval: 0,
   auto_restart: false,
   silent_start: false,
+  show_dock_icon: true,
   dns_configs: [],
   proxy: { enabled: false, protocol: 'http', host: '', port: 8080 },
   log: { level: 'INFO', max_mb: 10, max_backups: 5 },
@@ -68,6 +70,7 @@ const originalSettings = ref<string>('')
 const dnsEnabled = ref(false)
 const autostartEnabled = ref(false)
 const notificationEnabled = ref(false)
+const isMacOS = ref(false)
 
 const loading = ref(false)
 const checkingUpdate = ref(false)
@@ -262,6 +265,23 @@ watch(autostartEnabled, async (enabled) => {
     console.error(t('settings.autostart.setFailed'), e)
   }
 })
+
+// 实时设置 macOS 程序坞图标显示
+watch(
+  () => settings.value.show_dock_icon,
+  async (visible) => {
+    if (!isMacOS.value) return
+    try {
+      if (visible) {
+        await DockService.ShowAppIcon()
+      } else {
+        await DockService.HideAppIcon()
+      }
+    } catch (e) {
+      console.error(t('settings.autostart.dockIconFailed'), e)
+    }
+  },
+)
 
 const handleTestNotification = async () => {
   try {
@@ -563,6 +583,13 @@ const logTailOptions = [
 ]
 
 onMounted(async () => {
+  // 获取运行平台（程序坞图标开关仅 macOS 显示）
+  try {
+    const info = await SystemService.GetEnvironmentInfo()
+    isMacOS.value = info.OS === 'darwin'
+  } catch (e) {
+    /* ignore */
+  }
   loadSettings()
   loadLogFiles()
   loadLogContent()
@@ -657,6 +684,14 @@ onMounted(async () => {
             <div class="flex items-center gap-3">
               <n-switch v-model:value="settings.silent_start" />
               <span class="text-sm opacity-60">{{ t('settings.autostart.silentStart.desc') }}</span>
+            </div>
+          </n-form-item>
+          <n-form-item v-if="isMacOS" :label="t('settings.autostart.showDockIcon')">
+            <div class="flex items-center gap-3">
+              <n-switch v-model:value="settings.show_dock_icon" />
+              <span class="text-sm opacity-60">{{
+                t('settings.autostart.showDockIcon.desc')
+              }}</span>
             </div>
           </n-form-item>
         </n-form>
