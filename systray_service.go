@@ -129,9 +129,10 @@ func (s *SysTrayService) buildMenu() {
 		OnClick(func(ctx *application.Context) {
 			// 显示窗口
 			s.ShowWindow()
-			if ok := s.app.Event.Emit(events.EventNavigate, events.NavigatePayload{
+			// Wails v3 Emit 返回事件是否被取消，true 表示未送达
+			if cancelled := s.app.Event.Emit(events.EventNavigate, events.NavigatePayload{
 				Path: "/certificates/apply",
-			}); !ok {
+			}); cancelled {
 				logging.Warn("%s", i18n.T("error.navigate_failed"))
 			}
 		})
@@ -140,9 +141,9 @@ func (s *SysTrayService) buildMenu() {
 			// 显示窗口
 			s.ShowWindow()
 			// 通知前端导航到证书扫描页面
-			if ok := s.app.Event.Emit(events.EventNavigate, events.NavigatePayload{
+			if cancelled := s.app.Event.Emit(events.EventNavigate, events.NavigatePayload{
 				Path: "/scan",
-			}); !ok {
+			}); cancelled {
 				logging.Warn("%s", i18n.T("error.navigate_failed"))
 			}
 		})
@@ -156,11 +157,11 @@ func (s *SysTrayService) buildMenu() {
 				go func() {
 					if enabled {
 						if err := s.autostart.Enable(); err != nil {
-							logging.Error("%s", i18n.T("log.autostart_enable_failed"))
+							logging.Error("%s: %v", i18n.T("log.autostart_enable_failed"), err)
 						}
 					} else {
 						if err := s.autostart.Disable(); err != nil {
-							logging.Error("%s", i18n.T("log.autostart_disable_failed"))
+							logging.Error("%s: %v", i18n.T("log.autostart_disable_failed"), err)
 						}
 					}
 					s.buildMenu() // 与系统真实状态同步勾选（Enable/Disable 失败时回滚）
@@ -172,9 +173,9 @@ func (s *SysTrayService) buildMenu() {
 			// 显示窗口
 			s.ShowWindow()
 			// 通知前端导航到设置页面
-			if ok := s.app.Event.Emit(events.EventNavigate, events.NavigatePayload{
+			if cancelled := s.app.Event.Emit(events.EventNavigate, events.NavigatePayload{
 				Path: "/settings",
-			}); !ok {
+			}); cancelled {
 				logging.Warn("%s", i18n.T("error.navigate_failed"))
 			}
 		})

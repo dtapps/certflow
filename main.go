@@ -448,10 +448,10 @@ func main() {
 	appSubmenu := appMenu.AddSubmenu(i18n.T("menu.app"))
 	appSubmenu.Add(i18n.T("menu.settings")).
 		OnClick(func(ctx *application.Context) {
-			// 通知前端导航到设置页面
-			if ok := app.Event.Emit(events.EventNavigate, events.NavigatePayload{
+			// 通知前端导航到设置页面（Wails v3 Emit 返回事件是否被取消，true 表示未送达）
+			if cancelled := app.Event.Emit(events.EventNavigate, events.NavigatePayload{
 				Path: "/settings",
-			}); !ok {
+			}); cancelled {
 				logging.Warn("%s", i18n.T("error.navigate_failed"))
 			}
 		})
@@ -476,16 +476,16 @@ func main() {
 	appSubmenu.Add(i18n.T("systray.applyCert")).
 		OnClick(func(ctx *application.Context) {
 			// 通知前端导航到申请证书页面
-			if ok := app.Event.Emit(events.EventNavigate, events.NavigatePayload{
+			if cancelled := app.Event.Emit(events.EventNavigate, events.NavigatePayload{
 				Path: "/certificates/apply",
-			}); !ok {
+			}); cancelled {
 				logging.Warn("%s", i18n.T("error.navigate_failed"))
 			}
 		})
 	appSubmenu.Add(i18n.T("systray.scan")).
 		OnClick(func(ctx *application.Context) {
 			// 通知前端导航到证书扫描页面
-			if ok := app.Event.Emit(events.EventNavigate, events.NavigatePayload{Path: "/scan"}); !ok {
+			if cancelled := app.Event.Emit(events.EventNavigate, events.NavigatePayload{Path: "/scan"}); cancelled {
 				logging.Warn("%s", i18n.T("error.navigate_failed"))
 			}
 		})

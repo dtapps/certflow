@@ -185,3 +185,20 @@ func TestNotificationTemplates_Render(t *testing.T) {
 		}
 	}
 }
+
+func TestIsNotificationNotAllowedError(t *testing.T) {
+	if isNotificationNotAllowedError(nil) {
+		t.Fatal("nil error must not match")
+	}
+	if isNotificationNotAllowedError(assertErr("permission denied")) {
+		t.Fatal("unrelated error must not match")
+	}
+	msg := "Error: The operation couldn’t be completed. (UNErrorDomain error 1.)"
+	if !isNotificationNotAllowedError(assertErr(msg)) {
+		t.Fatalf("UNErrorDomain error 1 should match, got %q", msg)
+	}
+}
+
+type assertErr string
+
+func (e assertErr) Error() string { return string(e) }

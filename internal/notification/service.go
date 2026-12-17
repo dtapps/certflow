@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"uuid"
 
@@ -119,14 +120,14 @@ func (s *NotificationService) SendNotification(opt NotificationOption) error {
 		}
 	}
 
-	// 向前端发送通知事件
+	// 向前端发送通知事件（Wails v3 Emit 返回事件是否被取消，true 表示未送达）
 	if s.app != nil {
-		if ok := s.app.Event.Emit(events.EventNotification, events.NotificationPayload{
+		if cancelled := s.app.Event.Emit(events.EventNotification, events.NotificationPayload{
 			Title:    opt.Title,
 			Body:     opt.Body,
 			Category: opt.Category,
 			Level:    level,
-		}); !ok {
+		}); cancelled {
 			logging.Warn("%s", i18n.T("error.notification_failed"))
 		}
 	}
@@ -345,9 +346,18 @@ func (s *NotificationService) RequestPermission() bool {
 	if !s.available.Load() {
 		return false
 	}
+	// 已授权时直接返回，避免重复向系统发起授权请求。
+	if authorized, err := s.notifService.CheckNotificationAuthorization(); err == nil && authorized {
+		logging.Info(i18n.T("log.notification_authorized"))
+		return true
+	}
 	authorized, err := s.notifService.RequestNotificationAuthorization()
 	if err != nil {
-		logging.Error(i18n.T("log.request_notification_auth_failed", "Error", err))
+		if isNotificationNotAllowedError(err) {
+			logging.Error("%s", i18n.T("log.notification_auth_unavailable", "Error", err))
+		} else {
+			logging.Error(i18n.T("log.request_notification_auth_failed", "Error", err))
+		}
 		return false
 	}
 	if authorized {
@@ -356,6 +366,17 @@ func (s *NotificationService) RequestPermission() bool {
 		logging.Warn(i18n.T("log.notification_denied"))
 	}
 	return authorized
+}
+
+// isNotificationNotAllowedError 判断是否为 macOS 系统返回的
+// 「Notifications are not allowed for this application」(UNErrorDomain Code 1)：
+// 通常由应用签名无效（如未签名的 .app）或通知权限被系统禁用导致。
+func isNotificationNotAllowedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNErrorDomain") && strings.Contains(msg, "error 1")
 }
 
 // ServiceShutdown 服务关闭
