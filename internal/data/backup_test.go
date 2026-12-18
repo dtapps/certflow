@@ -360,10 +360,7 @@ func TestImportRejectsInjectedTableName(t *testing.T) {
 
 	dir := t.TempDir()
 	injected := `certificates" (id) VALUES ('x'); DROP TABLE cas; --`
-	if err := os.WriteFile(filepath.Join(dir, injected+".csv"), []byte("id\n1\n"), 0644); err != nil {
-		t.Fatalf("write fake csv failed: %v", err)
-	}
-
+	// 白名单校验在打开 CSV 之前执行，无需编写伪造文件；且该表名含 `"`，Windows 无法作为文件名创建。
 	if err := importTablesFromCSV(conn, dir, []string{injected}); err == nil {
 		t.Fatal("expected injected table name to be rejected, got nil")
 	}
@@ -388,9 +385,9 @@ func TestExportIgnoresInjectedTableNameFile(t *testing.T) {
 	conn := openConn(t, sqlite.BuildDSN(dbPath))
 
 	dir := t.TempDir()
-	// 目录内放一个 `<注入载荷>.csv`：导出只从 sqlite_master 取表名，不会读它
-	payload := `certificates" (id) VALUES ('x'); DROP TABLE cas; --`
-	fakeName := payload + ".csv"
+	// 目录内放一个伪造 CSV：导出只从 sqlite_master 取表名，不会读它。
+	// 文件名需避开 Windows 非法字符（如 `"`），否则无法在 Windows 上创建。
+	fakeName := `evil; DROP TABLE cas; --.csv`
 	//nolint:gosec // 本测试临时目录内构造的假文件，非外部输入
 	if err := os.WriteFile(filepath.Join(dir, fakeName), []byte("id\n1\n"), 0644); err != nil {
 		t.Fatalf("write fake csv failed: %v", err)

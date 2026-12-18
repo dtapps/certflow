@@ -63,6 +63,12 @@ func TestConcurrentGlobalLogger(t *testing.T) {
 	if err := InitGlobalLogger(dir, "INFO", 10, 3); err != nil {
 		t.Fatalf("InitGlobalLogger: %v", err)
 	}
+	// Windows 上临时目录清理前必须关闭全局日志文件。
+	t.Cleanup(func() {
+		if l := Global(); l != nil {
+			_ = l.Close()
+		}
+	})
 
 	const goroutines = 30
 	var wg sync.WaitGroup

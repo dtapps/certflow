@@ -214,10 +214,15 @@ func TestGetLogFiles_EmptyDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer l.Close()
+	// Windows 上不能删除仍被打开的文件，先关闭再删（GetLogFiles 只读目录，不依赖文件句柄）。
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 
 	// 删除日志文件以模拟空目录
-	os.Remove(filepath.Join(dir, "certflow.log"))
+	if err := os.Remove(filepath.Join(dir, "certflow.log")); err != nil {
+		t.Fatalf("删除日志文件失败: %v", err)
+	}
 
 	files := l.GetLogFiles()
 	if len(files) != 0 {
@@ -258,6 +263,12 @@ func TestInitGlobalLogger(t *testing.T) {
 	if err := InitGlobalLogger(dir2, "ERROR", 5, 2); err != nil {
 		t.Fatalf("InitGlobalLogger second: %v", err)
 	}
+	// Windows 上临时目录清理前必须关闭全局日志文件（后注册先执行，先关日志器再删目录）。
+	t.Cleanup(func() {
+		if l := Global(); l != nil {
+			_ = l.Close()
+		}
+	})
 
 	gl2 := Global()
 	if gl2 == nil {

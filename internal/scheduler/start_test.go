@@ -19,6 +19,12 @@ func setupLogging(t *testing.T) {
 	if err := logging.InitGlobalLogger(filepath.Join(t.TempDir(), "logs"), "error", 10, 3); err != nil {
 		t.Fatalf("初始化日志失败: %v", err)
 	}
+	// Windows 上清理临时目录要求文件已关闭；t.Cleanup 后注册先执行，保证先关日志器再删目录。
+	t.Cleanup(func() {
+		if l := logging.Global(); l != nil {
+			_ = l.Close()
+		}
+	})
 }
 
 // startAndCleanup 启动调度器并注册清理。
@@ -27,7 +33,13 @@ func startAndCleanup(t *testing.T, s *Scheduler) {
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatalf("Start 失败: %v", err)
 	}
-	t.Cleanup(func() { _ = s.Stop() })
+	t.Cleanup(func() {
+		_ = s.Stop()
+		// Start 打开的 gocron.log 日志器不会随 Stop 关闭，Windows 上不关闭会导致 TempDir 删不掉。
+		if s.gocronLog != nil && s.gocronLog.logger != nil {
+			_ = s.gocronLog.logger.Close()
+		}
+	})
 }
 
 // TestStartStop_DefaultJobs 覆盖默认配置下的启动与停止。
@@ -216,6 +228,8 @@ func TestGocronLogger_Methods(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建日志器失败: %v", err)
 	}
+	// Windows 上临时目录清理前必须关闭日志文件。
+	t.Cleanup(func() { _ = logger.Close() })
 	l := &gocronLogger{logger: logger}
 
 	// 各等级调用都不应 panic

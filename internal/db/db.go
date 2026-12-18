@@ -17,6 +17,9 @@ import (
 // DB 全局数据库客户端
 var Client *ent.Client
 
+// entLogger ent SQL 日志记录器；Init 创建，Close 时释放文件句柄（Windows 不关闭会导致日志目录无法删除）。
+var entLogger *logging.Logger
+
 // Init 初始化数据库连接并创建 schema
 func Init(dataDir string) error {
 	dbDir := filepath.Join(dataDir, "data")
@@ -34,7 +37,10 @@ func Init(dataDir string) error {
 	// 因此只有「成功创建 entLogger 且全局级别为 DEBUG」时，才同时添加 ent.Log 与 ent.Debug：
 	// 若 entLogger 创建失败，则两者都不加，避免 ent.Debug 回落到默认 log.Println 把 SQL 打到控制台（stderr）。
 	logDir := filepath.Join(dataDir, "logs")
-	var entLogger *logging.Logger
+	if entLogger != nil {
+		_ = entLogger.Close()
+		entLogger = nil
+	}
 	if logging.Global() != nil {
 		entLogger, _ = logging.NewLoggerWithFilename(logDir, "ent.log",
 			logging.Global().GetLevel(),
@@ -58,6 +64,10 @@ func Init(dataDir string) error {
 
 	client, err := ent.Open(dialect.SQLite, dsn, opts...)
 	if err != nil {
+		if entLogger != nil {
+			_ = entLogger.Close()
+			entLogger = nil
+		}
 		return fmt.Errorf("%s", i18n.T("error.open_db_failed", "Error", err))
 	}
 
@@ -65,6 +75,10 @@ func Init(dataDir string) error {
 	ctx := context.Background()
 	if err := client.Schema.Create(ctx); err != nil {
 		client.Close()
+		if entLogger != nil {
+			_ = entLogger.Close()
+			entLogger = nil
+		}
 		return fmt.Errorf("%s", i18n.T("error.create_schema_failed", "Error", err))
 	}
 
@@ -77,8 +91,13 @@ func Init(dataDir string) error {
 
 // Close 关闭数据库连接
 func Close() error {
+	var err error
 	if Client != nil {
-		return Client.Close()
+		err = Client.Close()
 	}
-	return nil
+	if entLogger != nil {
+		_ = entLogger.Close()
+		entLogger = nil
+	}
+	return err
 }
