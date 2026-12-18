@@ -19,6 +19,13 @@
 
 set -e
 
+for cmd in jq mktemp; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "错误: 缺少依赖命令 $cmd" >&2
+    exit 1
+  fi
+done
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 SPLIT_DIR="$PROJECT_DIR/frontend/src/locales/split"
@@ -28,28 +35,56 @@ merge_locale() {
   local locale="$1"
   local split_dir="$SPLIT_DIR/$locale"
   local output_file="$OUTPUT_DIR/$locale.json"
+  local files sorted_files file tmp_file count
+
+  files=()
+  sorted_files=()
 
   if [ ! -d "$split_dir" ]; then
-    echo "跳过 $locale (目录不存在: $split_dir)"
+    echo "跳过 $locale (目录不存在: ${split_dir#$PROJECT_DIR/})"
     return 0
   fi
 
   echo "合并 $locale ..."
 
-  local tmp_file=$(mktemp)
+  shopt -s nullglob
+  files=("$split_dir"/*.json)
+  shopt -u nullglob
+  if [ "${#files[@]}" -eq 0 ]; then
+    echo "错误: ${split_dir#$PROJECT_DIR/} 下没有 json 文件" >&2
+    return 1
+  fi
+
+  while IFS= read -r file; do
+    sorted_files+=("$file")
+  done <<< "$(printf '%s\n' "${files[@]}" | LC_ALL=C sort)"
+
+  tmp_file=$(mktemp)
 
   # 一次性读取所有 split 文件并用 reduce 深度合并，避免逐文件 `.[0] * .[1]`
   # 累加在某些 jq 版本下丢键的问题。
-  jq -s 'reduce .[] as $f ({}; . * $f)' "$split_dir"/*.json >"$tmp_file"
+  if ! jq -s 'reduce .[] as $f ({}; . * $f)' "${sorted_files[@]}" >"$tmp_file"; then
+    echo "错误: jq 合并 $locale 失败" >&2
+    rm -f "$tmp_file"
+    return 1
+  fi
 
   # 注意：不能用 `.[1:]` 切片来跳过 _comment 再排序——jq 对拼接数组做切片会丢失
   # 元素（曾导致首键从合并产物中消失）。正确做法是把 _comment 一并并入数组后整体
   # sort_by(.key)，再 from_entries。
-  jq 'to_entries | ([{"key":"_comment","value":"⚠️ 此文件由 scripts/merge-frontend-i18n.sh 自动生成，请勿手动编辑本文件！\n\n新增或修改 i18n key 的正确流程：\n  1. 编辑 frontend/src/locales/split/<locale>/ 下对应的拆分文件（按前缀对应：log.*→logs.json，error.* 与 deploy.error.*→errors.json，notification.*→notifications.json，deploy.message.* 与 message.*→messages.json，其余 UI 文本→other.json）\n  2. 运行 make i18n 或 ./scripts/merge-frontend-i18n.sh 重新生成此主文件\n\n重要警告：本文件每次合并都 100% 由 split/ 重新生成，手动修改这里会被整体覆盖、改动直接丢失，所以永远不要手改本文件！"}] + .) | sort_by(.key) | from_entries' "$tmp_file" >"$output_file"
+  local comment="⚠️ 此文件由 make i18n 自动生成，请勿手动编辑！修改请编辑 ${SPLIT_DIR#$PROJECT_DIR/} 目录下的文件后重新合并。"
+  if ! jq --arg k "_comment" --arg c "$comment" 'to_entries | ([{key: $k, value: $c}] + .) | sort_by(.key) | from_entries' "$tmp_file" >"$output_file"; then
+    echo "错误: jq 生成 $locale 失败" >&2
+    rm -f "$tmp_file"
+    return 1
+  fi
   rm -f "$tmp_file"
 
-  local count=$(jq 'length' "$output_file")
-  echo "  -> $output_file ($count keys)"
+  if ! count=$(jq 'length' "$output_file"); then
+    echo "错误: jq 统计 $locale 键数失败" >&2
+    return 1
+  fi
+  echo "  -> ${output_file#$PROJECT_DIR/} ($count keys)"
 }
 
 # 主流程

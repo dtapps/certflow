@@ -188,6 +188,8 @@ func TestLogJobEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建 logger 失败: %v", err)
 	}
+	// Windows 上临时目录清理前必须关闭日志文件。
+	t.Cleanup(func() { _ = lg.Close() })
 	f.scheduler.gocronLog = &gocronLogger{logger: lg}
 	f.scheduler.logJobEvent("log.manual_renewal_triggered", jobID, "auto-renew", "info", nil)
 	f.scheduler.logJobEvent("log.manual_renewal_triggered", jobID, "auto-renew", "error", nil)

@@ -27,6 +27,8 @@ func TestEntNoConsole(t *testing.T) {
 		w.Close()
 		t.Fatal(err)
 	}
+	// 关闭数据库连接，否则 Windows 上 TempDir 清理会因文件被占用而失败。
+	defer func() { _ = Close() }()
 	// 触发若干查询
 	_, _ = Client.DeployTarget.Query().All(context.Background())
 	_, _ = Client.Certificate.Query().All(context.Background())

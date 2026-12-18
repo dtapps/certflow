@@ -167,12 +167,8 @@ func TestRunImport_InvalidTable(t *testing.T) {
 	if err := os.MkdirAll(csvDir, 0o755); err != nil {
 		t.Fatalf("创建目录失败: %v", err)
 	}
-	// 伪造一个不在本库中的表（模拟恶意/损坏备份）
-	if err := os.WriteFile(filepath.Join(csvDir, `evil" (id) VALUES (1); DROP TABLE dns_providers;--.csv`),
-		[]byte("id\n1\n"), 0o600); err != nil {
-		t.Fatalf("写入伪造文件失败: %v", err)
-	}
-
+	// 伪造一个不在本库中的表（模拟恶意/损坏备份）。白名单校验在读取 CSV 之前执行，
+	// 无需编写伪造文件；且该注入表名含 `"`，Windows 不允许作为文件名创建。
 	svc := NewService(dataDir)
 	svc.runImport(csvDir, []string{`evil" (id) VALUES (1); DROP TABLE dns_providers;--`})
 
