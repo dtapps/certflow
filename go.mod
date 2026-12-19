@@ -23,13 +23,13 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/go-github/v93 v93.0.0
 	github.com/google/uuid v1.6.0
-	github.com/huaweicloud/huaweicloud-sdk-go-v3 v0.1.227
+	github.com/huaweicloud/huaweicloud-sdk-go-v3 v0.1.228
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/nicksnyder/go-i18n/v2 v2.7.0
 	github.com/pquerna/otp v1.5.0
 	github.com/spf13/viper v1.21.0
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/cdn v1.3.173
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.234
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.235
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.234
