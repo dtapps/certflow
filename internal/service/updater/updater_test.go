@@ -46,6 +46,8 @@ func newTestMirrorProvider(t *testing.T, cnbToken string, prerelease bool, trans
 	if err != nil {
 		t.Fatalf("newMirrorProvider: %v", err)
 	}
+	// 测试二进制不注入版本号，IsDev 恒为真；显式关闭开发版拦截，让 Download 用例走完整下载路径。
+	provider.blockInstall = false
 	return provider
 }
 

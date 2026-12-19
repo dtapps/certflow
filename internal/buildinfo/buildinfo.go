@@ -20,6 +20,11 @@ var (
 	GitCommit = ""
 	// BuildTime 构建时间（UTC RFC3339，构建时经 ldflags 注入；本地未注入为空）。
 	BuildTime = ""
+	// PosthogToken PostHog 项目公开 Token（客户端侧可接受暴露，用作 SDK 上报鉴权）。
+	// 本地 dev 未注入则为空；analytics 包会据此 + 非 dev 构建 + 用户开关共同决定是否上报。
+	PosthogToken = ""
+	// PosthogProjectID PostHog 项目 ID（仅作元数据/分组标识，不参与 SDK 鉴权；可为空）。
+	PosthogProjectID = ""
 )
 
 // AppName 应用名称。窗口标题、User-Agent、Passkey / TOTP 发行方、关于对话框等

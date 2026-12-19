@@ -67,6 +67,7 @@ MARKDOWN_EXCLUDES=(
   './.git/*'
   './.codebuddy/*'
   './.mimocode/*'
+  './.mimosa/*'
   './.task/*'
   './.trae/*'
   './.vscode/*'

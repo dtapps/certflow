@@ -2,9 +2,12 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -65,6 +68,11 @@ type mirrorProvider struct {
 	repo string
 	// assetMatcher 复用 github provider 的平台匹配逻辑。
 	assetMatcher wailsGithub.AssetMatcher
+	// blockInstall 为 true 时 Download 在整包下载完成后自检 SHA256 并返回错误，流程停在安装之前。
+	// 【临时】仅开发版本（buildinfo.IsDev，Version 为 0.0.0）置为 true：检查更新、下载、
+	// 摘要校验照常执行，只是不进入安装，避免本地测试时把开发版替换成发布版。
+	// 测试完成后连同 Download 里的判断与 devBlockInstall 一并删除。
+	blockInstall bool
 }
 
 // newMirrorProvider 基于 wailsGithub.Config 创建按构建来源（RepoSource）选源的 Provider。
@@ -113,6 +121,7 @@ func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http
 		prerelease:   cfg.Prerelease,
 		repo:         cfg.Repository,
 		assetMatcher: matcher,
+		blockInstall: buildinfo.IsDev(),
 	}, nil
 }
 
@@ -704,6 +713,13 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release
 		}
 	}
 
+	// 【临时】开发版本：下载照常进行，这里对写入框架的同一份字节同步计算 sha256，供下载完成后自检。
+	var devHash hash.Hash
+	if m.blockInstall {
+		devHash = sha256.New()
+		dst = io.MultiWriter(dst, devHash)
+	}
+
 	// errUpdaterDstWrite 表示写入框架提供的目标流失败。此时 dst 中可能已有半包数据，
 	// 且框架在同一条流上叠加了 sha256，无法回退，必须终止而不是切换到下一个源。
 	var tried []string
@@ -719,6 +735,11 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release
 			lastErr = err
 			continue
 		}
+		// 【临时】开发版本只检查不更新：整包已下载，自检摘要后报错，流程停在安装之前。
+		// 返回的 error 由 updater 框架以 EventError 展示在升级窗口，作为给开发者的提示。
+		if m.blockInstall {
+			return m.devBlockInstall(rel, devHash.Sum(nil))
+		}
 		return nil
 	}
 	if len(candidates) == 0 {
@@ -726,6 +747,24 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release
 	}
 	// 所有下载源均失败：带上尝试过的源与最后一次错误，便于定位是网络、鉴权还是资产缺失。
 	return fmt.Errorf("%s", i18n.T("log.updater_download_all_failed", "Sources", strings.Join(tried, ", "), "LastError", lastErr))
+}
+
+// devBlockInstall 【临时】开发版本只检查不更新：整包已下载完成，这里用检测时记录的摘要（SHA256）
+// 比对下载结果，然后返回错误让流程停在安装之前。
+// 框架自己的校验在 Download 返回 nil 之后才执行，直接返回错误到不了那一步，所以由这里自检。
+// 测试完成后连同 blockInstall 一并删除。
+func (m *mirrorProvider) devBlockInstall(rel *wailsUpdater.Release, sum []byte) error {
+	v := rel.Verification
+	if v == nil || len(v.Digest) == 0 {
+		return errors.New(i18n.T("log.updater_dev_no_checksum", "Version", buildinfo.Version))
+	}
+	if subtle.ConstantTimeCompare(sum, v.Digest) != 1 {
+		return errors.New(i18n.T("log.updater_dev_checksum_mismatch",
+			"Version", buildinfo.Version,
+			"Expected", hex.EncodeToString(v.Digest),
+			"Actual", hex.EncodeToString(sum)))
+	}
+	return errors.New(i18n.T("log.updater_dev_skipped", "Version", buildinfo.Version))
 }
 
 // buildURL 将模板中的占位符替换为实际值。
