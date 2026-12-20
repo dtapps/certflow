@@ -222,8 +222,14 @@ func (s *SysTrayService) addSharedMenuItems(menu *application.Menu) {
 	// 三级：更新相关
 	menu.Add(i18n.T("systray.checkUpdate")).
 		OnClick(func(ctx *application.Context) {
-			// 显示窗口
+			// 先唤出主窗口并定位到设置页：内置更新窗口若在某平台异常，
+			// 用户仍可在设置页手动点「检查更新」兜底（三平台共用此逻辑）。
 			s.ShowWindow()
+			if cancelled := s.app.Event.Emit(events.EventNavigate, events.NavigatePayload{
+				Path: "/settings",
+			}); cancelled {
+				logging.Warn("%s", i18n.T("error.navigate_failed"))
+			}
 			go func() {
 				defer func() {
 					if r := recover(); r != nil {
