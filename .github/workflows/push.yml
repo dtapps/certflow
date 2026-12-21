@@ -1,3 +1,4 @@
+# GitHub CI 去重 Action 使用（github-ci-dedup-action-use）1.0.2
 # 推送工作流
 #
 # https://github.com/actions/runner-images
@@ -14,15 +15,18 @@ on:
 
 permissions:
   contents: read
+  actions: read # ci-dedup-action 查询历史 run / job 状态
   packages: read # 拉取 GHCR 上的 CI 镜像（公开镜像亦可匿名拉，写上以防仓库转私有）
 
-# 并发策略：同一分支的多次触发串行排队，绝不取消「正在运行」的旧运行。
+# 并发策略：同一提交的 push 与 pull_request 触发串行排队，绝不取消「正在运行」的旧运行。
+# group 用 PR 头提交（push 事件回退到 github.sha）：PR 事件的 github.sha 是临时合并提交，
+# 与 push 取值不同；只有 PR 头提交是两种事件共享的值，才能进同一组让去重检查命中。
 # cancel-in-progress: false 表示新运行进入 pending 等待，而非抢占/取消 in-progress。
 # queue: max 让同一 group 最多保留 100 个 pending（默认 queue: single 只留 1 个，
 # 新的会顶掉旧的 pending），按进入等待的先后 FIFO 依次执行，仅队列满的溢出运行被取消。
 # 注意：queue: max 不能与 cancel-in-progress: true 组合，否则 workflow 校验失败。
 concurrency:
-  group: push-check-${{ github.ref }}
+  group: push-check-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
   queue: max
 
@@ -30,6 +34,7 @@ jobs:
   # macOS / Windows：与 release.yml 保持一致，用各自原生 runner（容器对这两个平台不适用），
   # 每个目标只检查自己的平台（arm64 / amd64）。Linux 目标放在 check-linux。
   check:
+    name: check (${{ matrix.os }}, ${{ matrix.goarch }}, ${{ github.event_name }})
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +55,17 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
+      # 去重检查：同提交同 Job 已成功过时，下方耗时步骤整体跳过。
+      # 矩阵 Job 不能用 needs/matrix 做 Job 级 if，故用步骤级 if。
+      - name: 检查 CI 去重
+        id: dedup
+        uses: dtapps/ci-dedup-action@v1.0.2
+        with:
+          workflow_file: push.yml
+          job_name: check (${{ matrix.os }}, ${{ matrix.goarch }}, ${{ github.event_name }})
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.goarch }}
+
       - name: 检出代码
         uses: actions/checkout@v7
 
@@ -163,26 +179,32 @@ jobs:
             pnpm-${{ runner.os }}-${{ matrix.goarch }}-
 
       - name: 下载 Go 依赖
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make deps-go
 
       - name: 安装前端依赖
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make deps-node
 
       - name: 生成 Ent ORM 代码
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make ent
 
       - name: 生成 sqlc 代码
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make sqlc
 
       - name: 合并所有 i18n 拆分文件到主文件
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make i18n
 
       - name: 创建 frontend/dist 占位（供 //go:embed 解析）
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: mkdir -p frontend/dist && touch frontend/dist/index.html
 
@@ -191,48 +213,59 @@ jobs:
       #   run: make format
 
       - name: 运行 Go 静态检查
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-vet
 
       - name: 运行 Go lint 扫描
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-lint
 
       - name: 运行 Go fix 问题
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-fix
 
       - name: 运行 Go 单元测试
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-test
 
       - name: 运行 Go 依赖漏洞检查
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-vuln
 
       - name: 同步前端依赖 (确保环境一致)
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-install
 
       - name: 检查前端安全漏洞 (仅高危阻断)
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-audit
 
       - name: 检查前端过时依赖
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-outdated
 
       - name: 检测前端未使用的依赖 (knip)
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-knip
 
       - name: 运行前端单元测试
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-vitest
 
   # Linux：与 release.yml 的 build-linux 一致，使用统一 CI 镜像（含 Go/Node/pnpm +
   # GTK/WebKit + 全部 Go 工具链），按 amd64 / arm64 两个目标并行检查。
   check-linux:
+    name: check-linux (${{ matrix.os }}, ${{ matrix.goarch }}, ${{ github.event_name }})
     strategy:
       fail-fast: false
       matrix:
@@ -250,6 +283,17 @@ jobs:
       env:
         GIT_SHIM_SAFE_DIRECTORY: 'true'
     steps:
+      # 去重检查：同提交同 Job 已成功过时，下方耗时步骤整体跳过。
+      # 矩阵 Job 不能用 needs/matrix 做 Job 级 if，故用步骤级 if。
+      - name: 检查 CI 去重
+        id: dedup
+        uses: dtapps/ci-dedup-action@v1.0.2
+        with:
+          workflow_file: push.yml
+          job_name: check-linux (${{ matrix.os }}, ${{ matrix.goarch }}, ${{ github.event_name }})
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.goarch }}
+
       - name: 检出代码
         uses: actions/checkout@v7
 
@@ -301,26 +345,32 @@ jobs:
             pnpm-${{ runner.os }}-${{ matrix.goarch }}-
 
       - name: 下载 Go 依赖
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make deps-go
 
       - name: 安装前端依赖
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make deps-node
 
       - name: 生成 Ent ORM 代码
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make ent
 
       - name: 生成 sqlc 代码
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make sqlc
 
       - name: 合并所有 i18n 拆分文件到主文件
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make i18n
 
       - name: 创建 frontend/dist 占位（供 //go:embed 解析）
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: mkdir -p frontend/dist && touch frontend/dist/index.html
 
@@ -329,41 +379,51 @@ jobs:
       #   run: make format
 
       - name: 运行 Go 静态检查
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-vet
 
       - name: 运行 Go lint 扫描
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-lint
 
       - name: 运行 Go fix 问题
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-fix
 
       - name: 运行 Go 单元测试
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-test
 
       - name: 运行 Go 依赖漏洞检查
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-go-vuln
 
       - name: 同步前端依赖 (确保环境一致)
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-install
 
       - name: 检查前端安全漏洞 (仅高危阻断)
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-audit
 
       - name: 检查前端过时依赖
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-outdated
 
       - name: 检测前端未使用的依赖 (knip)
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-knip
 
       - name: 运行前端单元测试
+        if: steps.dedup.outputs.skip != 'true'
         shell: bash
         run: make check-node-vitest
