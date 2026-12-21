@@ -679,6 +679,8 @@
   "log.updater_no_download_url": "no usable download URL (version {{.Version}}, file {{.File}}); check release assets and version metadata",
   "log.updater_no_update": "no update available above current version {{.Current}}",
   "log.updater_ready": "Update downloaded and verified, restarting to install",
+  "log.updater_release_filtered": "Versions remaining after filtering ({{.Count}} total): {{.Tags}}",
+  "log.updater_release_list": "Fetched release list ({{.Count}} total): {{.Tags}}",
   "log.updater_release_missing_metadata": "update metadata missing, cannot resolve download URL (version {{.Version}}, file {{.File}})",
   "log.updater_release_no_asset": "release {{.Tag}} has no update payload for {{.Platform}}/{{.Arch}} (expected an archive starting with updater- and containing -{{.Platform}}-{{.Arch}}.); assets: {{.Assets}}",
   "log.updater_restart_failed": "auto restart failed: %v",

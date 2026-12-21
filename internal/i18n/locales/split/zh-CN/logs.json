@@ -413,6 +413,8 @@
   "log.updater_no_download_url": "没有可用的下载地址（版本 {{.Version}}，文件 {{.File}}），请检查发布资产与版本元数据",
   "log.updater_no_update": "没有高于当前版本 {{.Current}} 的可用更新",
   "log.updater_ready": "更新已下载并校验通过，准备重启应用完成安装",
+  "log.updater_release_filtered": "过滤后剩余版本（共 {{.Count}} 个）: {{.Tags}}",
+  "log.updater_release_list": "获取到版本列表（共 {{.Count}} 个）: {{.Tags}}",
   "log.updater_release_missing_metadata": "更新元数据缺失，无法拼出下载地址（版本 {{.Version}}，文件 {{.File}}）",
   "log.updater_release_no_asset": "发布 {{.Tag}} 没有适用于 {{.Platform}}/{{.Arch}} 的升级载荷（需要以 updater- 开头且含 -{{.Platform}}-{{.Arch}}. 的压缩包）；本次资产：{{.Assets}}",
   "log.updater_restart_failed": "自动重启失败: %v",

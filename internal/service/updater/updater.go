@@ -146,6 +146,14 @@ func New(checkClient, downloadClient *http.Client, prerelease bool) (wailsUpdate
 	}, checkClient, downloadClient, buildinfo.CnbToken)
 }
 
+// joinTagsForLog 汇总 tag 列表用于日志输出，空列表显示 "-"。
+func joinTagsForLog(tags []string) string {
+	if len(tags) == 0 {
+		return "-"
+	}
+	return strings.Join(tags, ", ")
+}
+
 // assetNamesForError 汇总资产名，用于「没有匹配资产」的错误提示里直接展示本次实际产出了什么。
 func assetNamesForError(assets []wailsGithub.ReleaseAsset) string {
 	if len(assets) == 0 {
@@ -288,8 +296,17 @@ func (m *mirrorProvider) checkGitHub(ctx context.Context, req wailsUpdater.Check
 		}
 		return nil, githubAPIError(resp, err)
 	}
+	rawTags := make([]string, 0, len(rels))
+	for _, r := range rels {
+		if r == nil {
+			continue
+		}
+		rawTags = append(rawTags, r.GetTagName())
+	}
+	logging.Debug("%s", i18n.T("log.updater_release_list", "Count", len(rawTags), "Tags", joinTagsForLog(rawTags)))
 	// 候选取 semver 最高且大于当前版本的非草稿项，且提交必须属于 main 分支。
 	var rel *ghSDK.RepositoryRelease
+	filteredTags := make([]string, 0, len(rels))
 	for _, r := range rels {
 		if r == nil || r.GetDraft() {
 			continue
@@ -301,6 +318,7 @@ func (m *mirrorProvider) checkGitHub(ctx context.Context, req wailsUpdater.Check
 		if !semver.IsValid(tag) || semver.Compare(tag, canonicalSemver(req.CurrentVersion)) <= 0 {
 			continue
 		}
+		filteredTags = append(filteredTags, r.GetTagName())
 		// 仅当候选版本更高时才请求 compare，避免为列表里每个 Release 都发一次校验请求。
 		if rel != nil && semver.Compare(tag, canonicalSemver(rel.GetTagName())) <= 0 {
 			continue
@@ -310,6 +328,7 @@ func (m *mirrorProvider) checkGitHub(ctx context.Context, req wailsUpdater.Check
 		}
 		rel = r
 	}
+	logging.Debug("%s", i18n.T("log.updater_release_filtered", "Count", len(filteredTags), "Tags", joinTagsForLog(filteredTags)))
 	// 没有任何可用 Release（或都不高于当前版本）→ 无更新。
 	if rel == nil {
 		return nil, nil
@@ -490,6 +509,11 @@ func (m *mirrorProvider) checkCNB(ctx context.Context, req wailsUpdater.CheckReq
 	if err != nil {
 		return nil, err
 	}
+	rawTags := make([]string, 0, len(rels))
+	for _, rel := range rels {
+		rawTags = append(rawTags, rel.TagName)
+	}
+	logging.Debug("%s", i18n.T("log.updater_release_list", "Count", len(rawTags), "Tags", joinTagsForLog(rawTags)))
 	rel, ok := m.pickNewestCNBRelease(ctx, rels, req.CurrentVersion, m.prerelease)
 	if !ok {
 		logging.Debug("%s", i18n.T("log.updater_no_update", "Current", req.CurrentVersion))
@@ -569,6 +593,11 @@ func (m *mirrorProvider) pickNewestCNBRelease(ctx context.Context, rels []cnbRel
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return semver.Compare(canonicalSemver(candidates[i].TagName), canonicalSemver(candidates[j].TagName)) > 0
 	})
+	filteredTags := make([]string, 0, len(candidates))
+	for _, rel := range candidates {
+		filteredTags = append(filteredTags, rel.TagName)
+	}
+	logging.Debug("%s", i18n.T("log.updater_release_filtered", "Count", len(filteredTags), "Tags", joinTagsForLog(filteredTags)))
 	for _, rel := range candidates {
 		if m.isReleaseOnUpdaterBranchCNB(ctx, rel.TagCommitish) {
 			return rel, true
