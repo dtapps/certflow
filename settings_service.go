@@ -74,6 +74,9 @@ func (s *SettingsServiceWrapper) GetReleaseURL() string {
 	if buildinfo.IsCNB() {
 		return "https://cnb.cool/dtapp/certflow/-/releases"
 	}
+	if buildinfo.IsGitLab() {
+		return "https://gitlab.com/dtapps/certflow/-/releases"
+	}
 	return "https://github.com/dtapps/certflow/releases"
 }
 

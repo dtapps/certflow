@@ -11,6 +11,7 @@ import (
 	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -42,7 +43,7 @@ func newTestMirrorProvider(t *testing.T, cnbToken string, prerelease bool, trans
 		Repository: "dtapps/certflow",
 		BaseURL:    "https://api.github.test",
 		Prerelease: prerelease,
-	}, client, client, cnbToken)
+	}, client, client, cnbToken, "")
 	if err != nil {
 		t.Fatalf("newMirrorProvider: %v", err)
 	}
@@ -378,5 +379,124 @@ func TestCheckCNBStableIgnoresOtherBranches(t *testing.T) {
 	}
 	if rel != nil {
 		t.Fatalf("只有非 main 分支的 Release 不应提示更新: %#v", rel)
+	}
+}
+
+func newTestGitLabProvider(t *testing.T, token string, prerelease bool, transport roundTripFunc) *mirrorProvider {
+	t.Helper()
+	provider := newTestMirrorProvider(t, "", prerelease, transport)
+	client, err := gitlab.NewClient(token, gitlab.WithHTTPClient(&http.Client{Transport: transport}), gitlab.WithBaseURL("https://gitlab.test/api/v4/"))
+	if err != nil {
+		t.Fatalf("gitlab.NewClient: %v", err)
+	}
+	provider.gitlabToken = token
+	provider.gitlabClient = client
+	return provider
+}
+
+func TestCheckGitLab(t *testing.T) {
+	withRepoSource(t, "gitlab")
+	provider := newTestGitLabProvider(t, "gl-token", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "gitlab.com" {
+			return testHTTPResponse(http.StatusOK, "61626364  updater-darwin-arm64.zip\n"), nil
+		}
+		if req.URL.Host != "gitlab.test" {
+			t.Fatalf("GitLab check requested unexpected host: %s", req.URL)
+		}
+		if got := req.Header.Get("PRIVATE-TOKEN"); got != "gl-token" {
+			t.Fatalf("PRIVATE-TOKEN = %q", got)
+		}
+		switch {
+		case strings.Contains(req.URL.Path, "/repository/compare"):
+			if req.URL.Query().Get("from") != "main" {
+				t.Fatalf("compare from = %q", req.URL.Query().Get("from"))
+			}
+			if req.URL.Query().Get("to") == "sha200" {
+				return testHTTPResponse(http.StatusOK, `{"commits":[]}`), nil
+			}
+			return testHTTPResponse(http.StatusOK, `{"commits":[{"id":"x"}]}`), nil
+		case strings.Contains(req.URL.Path, "/releases"):
+			return testHTTPResponse(http.StatusOK, `[
+				{"tag_name":"v1.5.0","commit":{"id":"sha150"},"assets":{"links":[]}},
+				{"tag_name":"v2.0.0","commit":{"id":"sha200"},"assets":{"links":[
+					{"name":"updater-darwin-arm64.zip","url":"https://gitlab.com/dtapps/certflow/-/releases/v2.0.0/downloads/updater-darwin-arm64.zip","direct_asset_url":"https://gitlab.com/dtapps/certflow/-/releases/v2.0.0/downloads/updater-darwin-arm64.zip"}
+				]}},
+				{"tag_name":"v3.0.0","commit":{"id":"sha300"},"upcoming_release":true,"assets":{"links":[]}},
+				{"tag_name":"v4.0.0-rc.1","commit":{"id":"sha400"},"assets":{"links":[]}}
+			]`), nil
+		}
+		t.Fatalf("unexpected GitLab request: %s", req.URL)
+		return nil, nil
+	}))
+
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if rel == nil || rel.Version != "2.0.0" || rel.Metadata[updateSourceMetadataKey] != sourceGitLab {
+		t.Fatalf("unexpected release: %#v", rel)
+	}
+	if rel.Verification == nil || string(rel.Verification.Digest) != "abcd" {
+		t.Fatalf("unexpected verification: %#v", rel.Verification)
+	}
+}
+
+func TestCheckGitLabIgnoresOtherBranchesAndPrerelease(t *testing.T) {
+	withRepoSource(t, "gitlab")
+	provider := newTestGitLabProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "gitlab.test" {
+			t.Fatalf("unexpected host: %s", req.URL)
+		}
+		if strings.Contains(req.URL.Path, "/repository/compare") {
+			return testHTTPResponse(http.StatusOK, `{"commits":[{"id":"x"}]}`), nil
+		}
+		return testHTTPResponse(http.StatusOK, `[
+			{"tag_name":"v9.0.0","commit":{"id":"sha-dev"},"assets":{"links":[{"name":"updater-darwin-arm64.zip","url":"https://gitlab.com/x.zip"}]}},
+			{"tag_name":"v9.1.0-rc.1","commit":{"id":"sha-rc"},"assets":{"links":[{"name":"updater-darwin-arm64.zip","url":"https://gitlab.com/x.zip"}]}}
+		]`), nil
+	}))
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if rel != nil {
+		t.Fatalf("非 main 分支与预发布版本不应提示更新: %#v", rel)
+	}
+}
+
+func TestDownloadGitLabUsesDirectLink(t *testing.T) {
+	withRepoSource(t, "gitlab")
+	provider := newTestGitLabProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "gitlab.test" {
+			if strings.Contains(req.URL.Path, "/repository/compare") {
+				return testHTTPResponse(http.StatusOK, `{"commits":[]}`), nil
+			}
+			return testHTTPResponse(http.StatusOK, `[{"tag_name":"v2.0.0","commit":{"id":"sha200"},"assets":{"links":[
+				{"name":"updater-darwin-arm64.zip","url":"https://gitlab.com/dl/updater-darwin-arm64.zip"}
+			]}}]`), nil
+		}
+		if req.URL.Host == "dl-stats.dtapp.net" {
+			return testHTTPResponse(http.StatusBadGateway, "proxy unavailable"), nil
+		}
+		if req.URL.Host == "gitlab.com" && strings.HasSuffix(req.URL.Path, "SHA256SUMS") {
+			return testHTTPResponse(http.StatusOK, "61626364  updater-darwin-arm64.zip\n"), nil
+		}
+		if req.URL.String() == "https://gitlab.com/dl/updater-darwin-arm64.zip" {
+			return testHTTPResponse(http.StatusOK, "test"), nil
+		}
+		t.Fatalf("unexpected download request: %s", req.URL)
+		return nil, nil
+	}))
+
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	var dst strings.Builder
+	if err := provider.Download(context.Background(), rel, &dst, nil); err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if dst.String() != "test" {
+		t.Fatalf("downloaded %q", dst.String())
 	}
 }

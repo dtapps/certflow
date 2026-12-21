@@ -665,6 +665,8 @@
   "log.updater_download_size_mismatch": "download size mismatch: expected {{.Expected}}, actual {{.Actual}}",
   "log.updater_github_api_error": "GitHub API returned {{.Status}}: {{.Body}}",
   "log.updater_github_api_unreachable": "GitHub API request failed (network error): {{.Error}}",
+  "log.updater_gitlab_api_error": "GitLab API returned {{.Status}}: {{.Body}}",
+  "log.updater_gitlab_api_unreachable": "GitLab API request failed (network error): {{.Error}}",
   "log.updater_http_status": "HTTP request failed: status {{.Status}} (url {{.URL}})",
   "log.updater_init_failed": "Failed to initialize updater",
   "log.updater_matcher_check": "AssetMatcher checking #{{.Index}}: {{.Name}}",
