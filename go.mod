@@ -14,7 +14,7 @@ require (
 	github.com/alibabacloud-go/esa-20240910/v3 v3.14.4
 	github.com/alibabacloud-go/ga-20191120/v4 v4.0.2
 	github.com/alibabacloud-go/tea v1.5.4
-	github.com/baidubce/bce-sdk-go v0.9.280
+	github.com/baidubce/bce-sdk-go v0.9.281
 	github.com/ebitengine/purego v0.11.3
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-acme/lego/v5 v5.10.3
