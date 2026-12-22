@@ -82,7 +82,7 @@ func (s *giteeSource) List(ctx context.Context) ([]*sourceRelease, error) {
 	if s.token != "" {
 		params.AccessToken = &s.token
 	}
-	res, err := s.client.Transport.Submit(&runtime.ClientOperation{
+	op := &runtime.ClientOperation{
 		ID:                 "getReleases",
 		Method:             http.MethodGet,
 		PathPattern:        "/v5/repos/{owner}/{repo}/releases",
@@ -92,8 +92,14 @@ func (s *giteeSource) List(ctx context.Context) ([]*sourceRelease, error) {
 		Params:             params,
 		Reader:             giteeReleaseListReader{},
 		Client:             s.checkClient,
-		Context:            ctx,
-	})
+	}
+	var res any
+	var err error
+	if transport, ok := s.client.Transport.(runtime.ContextualTransport); ok {
+		res, err = transport.SubmitContext(ctx, op)
+	} else {
+		res, err = s.client.Transport.Submit(op)
+	}
 	if err != nil {
 		if giteeadapter.GetErrorCode(err) == http.StatusNotFound {
 			return nil, nil
