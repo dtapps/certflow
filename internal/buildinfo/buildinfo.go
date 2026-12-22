@@ -18,6 +18,8 @@ var (
 	CnbToken = ""
 	// GitlabToken GitLab API Token（可选，公开仓库匿名可读），本地 dev 未注入则为空。
 	GitlabToken = ""
+	// GiteeToken Gitee API Token（可选，公开仓库匿名可读），本地 dev 未注入则为空。
+	GiteeToken = ""
 	// GitCommit 构建时注入的提交哈希（Wake 按 wails.yaml 的 commit_symbol 注入，本地为空）。
 	GitCommit = ""
 	// BuildTime 构建时间（UTC RFC3339，构建时经 ldflags 注入；本地未注入为空）。
@@ -44,3 +46,6 @@ func IsGitHub() bool { return RepoSource == "github" }
 
 // IsGitLab 当前二进制是否由 GitLab 平台构建发布。
 func IsGitLab() bool { return RepoSource == "gitlab" }
+
+// IsGitee 当前二进制是否由 Gitee 平台构建发布。
+func IsGitee() bool { return RepoSource == "gitee" }

@@ -77,6 +77,9 @@ func (s *SettingsServiceWrapper) GetReleaseURL() string {
 	if buildinfo.IsGitLab() {
 		return "https://gitlab.com/dtapps/certflow/-/releases"
 	}
+	if buildinfo.IsGitee() {
+		return "https://gitee.com/dtapps/certflow/releases"
+	}
 	return "https://github.com/dtapps/certflow/releases"
 }
 

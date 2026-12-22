@@ -21,6 +21,9 @@ import (
 	"cnb.cool/dtapp/certflow/internal/buildinfo"
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/logging"
+	giteeClient "gitee.com/sdk/golang-sdk-v5/client"
+	giteeRepositories "gitee.com/sdk/golang-sdk-v5/client/repositories"
+	"github.com/go-openapi/runtime"
 	ghSDK "github.com/google/go-github/v93/github"
 	wailsUpdater "github.com/wailsapp/wails/v3/pkg/updater"
 	wailsGithub "github.com/wailsapp/wails/v3/pkg/updater/providers/github"
@@ -32,6 +35,7 @@ const (
 	sourceGitHub = "github"
 	sourceCNB    = "cnb"
 	sourceGitLab = "gitlab"
+	sourceGitee  = "gitee"
 )
 
 // 更新源完全由构建期注入的 RepoSource 决定（GitHub / CNB 产物各走自己的源，用户不可切换），
@@ -48,8 +52,12 @@ const (
 	// gitlabRepo：GitLab 上的仓库路径（dtapps/certflow）。
 	gitlabRepo = "dtapps/certflow"
 
-	// gitlabChecksumURLMetadataKey：GitLab Release 中 SHA256SUMS 链接地址的元数据 key。
-	gitlabChecksumURLMetadataKey = "gitlab.checksum.url"
+	// giteeOwner / giteeRepo：Gitee 上的仓库路径（dtapps/certflow）。
+	giteeOwner = "dtapps"
+	giteeRepo  = "certflow"
+
+	// checksumURLMetadataKey：Release 中 SHA256SUMS 链接地址的元数据 key。
+	checksumURLMetadataKey = "release.checksum.url"
 
 	// dlStatsProxy：下载中转前缀（自建 dl-stats 服务），GitHub / CNB / GitLab 统一使用。
 	// 规则：原始下载链接原样拼接其后（中间一个斜杠），GET 会被计数并跳转源站；
@@ -67,12 +75,15 @@ const (
 // mirrorProvider 包装 wailsGithub.Provider，并按构建来源选择 GitHub 或 CNB。
 type mirrorProvider struct {
 	*wailsGithub.Provider
+	checkClient  *http.Client
 	client       *http.Client
 	cnbToken     string
 	ghClient     *ghSDK.Client
 	cnbClient    *cnb.Client
 	gitlabToken  string
 	gitlabClient *gitlab.Client
+	giteeToken   string
+	giteeClient  *giteeClient.Gitee
 
 	// prerelease 控制是否包含预发布版本（对应设置项 Prerelease）。
 	prerelease bool
@@ -91,7 +102,7 @@ type mirrorProvider struct {
 // checkClient 用于版本检测（带总超时，避免检测请求挂死）；
 // downloadClient 用于下载升级包（不设总超时，避免大文件被中途掐断）。
 // cnbToken 由构建期 -ldflags 注入，不从运行时设置读取。
-func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http.Client, cnbToken, gitlabToken string) (*mirrorProvider, error) {
+func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http.Client, cnbToken, gitlabToken, giteeToken string) (*mirrorProvider, error) {
 	cfg.HTTPClient = checkClient
 	gh, err := wailsGithub.New(cfg)
 	if err != nil {
@@ -133,12 +144,15 @@ func newMirrorProvider(cfg wailsGithub.Config, checkClient, downloadClient *http
 
 	return &mirrorProvider{
 		Provider:     gh,
+		checkClient:  checkClient,
 		client:       downloadClient,
 		cnbToken:     strings.TrimSpace(cnbToken),
 		ghClient:     ghClient,
 		cnbClient:    cnbClient,
 		gitlabToken:  strings.TrimSpace(gitlabToken),
 		gitlabClient: gitlabClient,
+		giteeToken:   strings.TrimSpace(giteeToken),
+		giteeClient:  giteeClient.NewHTTPClient(nil),
 		prerelease:   cfg.Prerelease,
 		repo:         cfg.Repository,
 		assetMatcher: matcher,
@@ -164,7 +178,7 @@ func New(checkClient, downloadClient *http.Client, prerelease bool) (wailsUpdate
 		// 升级文件统一压缩（Windows/macOS 为 .zip，Linux 为 .tar.gz），内
 		// 含单一二进制，由 updater 下载、校验（SHA256SUMS）后替换自身。
 		AssetMatcher: matchUpdaterAsset,
-	}, checkClient, downloadClient, buildinfo.CnbToken, buildinfo.GitlabToken)
+	}, checkClient, downloadClient, buildinfo.CnbToken, buildinfo.GitlabToken, buildinfo.GiteeToken)
 }
 
 // joinTagsForLog 汇总 tag 列表用于日志输出，空列表显示 "-"。
@@ -251,6 +265,9 @@ func (m *mirrorProvider) selectedSource() string {
 	if buildinfo.IsGitLab() {
 		return sourceGitLab
 	}
+	if buildinfo.IsGitee() {
+		return sourceGitee
+	}
 	return sourceGitHub
 }
 
@@ -279,6 +296,8 @@ func (m *mirrorProvider) Check(ctx context.Context, req wailsUpdater.CheckReques
 		rel, err = m.checkCNB(ctx, req)
 	case sourceGitLab:
 		rel, err = m.checkGitLab(ctx, req)
+	case sourceGitee:
+		rel, err = m.checkGitee(ctx, req)
 	default:
 		rel, err = m.checkGitHub(ctx, req)
 	}
@@ -669,7 +688,7 @@ func (m *mirrorProvider) checkGitLab(ctx context.Context, req wailsUpdater.Check
 		"github.asset.url":         picked.URL,
 	}
 	if checksumURL != "" {
-		metadata[gitlabChecksumURLMetadataKey] = checksumURL
+		metadata[checksumURLMetadataKey] = checksumURL
 	}
 	out := &wailsUpdater.Release{
 		Version:     strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V"),
@@ -755,6 +774,257 @@ func (m *mirrorProvider) isReleaseOnUpdaterBranchGitLab(ctx context.Context, com
 		return false
 	}
 	return len(cmp.Commits) == 0
+}
+
+// giteeRelease / giteeReleaseAsset 是 Gitee Release 的更新器内部结构。
+// SDK 生成的 models.Release 将 assets 定义为 []string，与实际返回的对象数组不符，
+// 因此通过 SDK 的 transport 使用自定义响应解码。
+type giteeRelease struct {
+	ID              int32               `json:"id"`
+	TagName         string              `json:"tag_name"`
+	TargetCommitish string              `json:"target_commitish"`
+	Prerelease      bool                `json:"prerelease"`
+	Name            string              `json:"name"`
+	Body            string              `json:"body"`
+	CreatedAt       time.Time           `json:"created_at"`
+	Assets          []giteeReleaseAsset `json:"assets"`
+}
+
+type giteeReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
+type giteeCompare struct {
+	MergeBaseCommit *giteeCommit  `json:"merge_base_commit"`
+	Commits         []giteeCommit `json:"commits"`
+}
+
+type giteeCommit struct {
+	SHA string `json:"sha"`
+}
+
+type giteeReleaseListReader struct{}
+
+func (giteeReleaseListReader) ReadResponse(response runtime.ClientResponse, consumer runtime.Consumer) (any, error) {
+	if response.Code() != http.StatusOK {
+		return nil, runtime.NewAPIError("[GET /v5/repos/{owner}/{repo}/releases] getReleases", response, response.Code())
+	}
+	var payload []giteeRelease
+	if err := consumer.Consume(response.Body(), &payload); err != nil {
+		return nil, err
+	}
+	return payload, nil
+}
+
+type giteeCompareReader struct{}
+
+func (giteeCompareReader) ReadResponse(response runtime.ClientResponse, consumer runtime.Consumer) (any, error) {
+	if response.Code() != http.StatusOK {
+		return nil, runtime.NewAPIError("[GET /v5/repos/{owner}/{repo}/compare/{base}...{head}] getCompareBaseHead", response, response.Code())
+	}
+	payload := &giteeCompare{}
+	if err := consumer.Consume(response.Body(), payload); err != nil {
+		return nil, err
+	}
+	return payload, nil
+}
+
+func giteeAPIStatus(err error) int {
+	var apiErr *runtime.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Code
+	}
+	return 0
+}
+
+// fetchGiteeReleases 通过 Gitee SDK 拉取 Release 列表（固定第一页 30 条，按创建时间倒序）。
+func (m *mirrorProvider) fetchGiteeReleases(ctx context.Context) ([]giteeRelease, error) {
+	perPage := int32(30)
+	direction := "desc"
+	params := giteeRepositories.NewGetReleasesParamsWithContext(ctx)
+	params.Owner = giteeOwner
+	params.Repo = giteeRepo
+	params.PerPage = &perPage
+	params.Direction = &direction
+	params.HTTPClient = m.checkClient
+	if m.giteeToken != "" {
+		params.AccessToken = &m.giteeToken
+	}
+	res, err := m.giteeClient.Transport.Submit(&runtime.ClientOperation{
+		ID:                 "getReleases",
+		Method:             http.MethodGet,
+		PathPattern:        "/v5/repos/{owner}/{repo}/releases",
+		ProducesMediaTypes: []string{"application/json"},
+		ConsumesMediaTypes: []string{"application/json"},
+		Schemes:            []string{"https"},
+		Params:             params,
+		Reader:             giteeReleaseListReader{},
+		Client:             m.checkClient,
+		Context:            ctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rels, _ := res.([]giteeRelease)
+	return rels, nil
+}
+
+// checkGitee 通过 Gitee SDK 取 Release 列表并挑选升级载荷。
+// 只接受提交属于 main 分支的 Release（通过 compare 接口校验）；
+// 预发布开关关闭时仅稳定版参与，打开时包含 nightly 在内的 semver 预发布也参与，
+// 统一按 SemVer 取高于当前版本的最高版本。
+func (m *mirrorProvider) checkGitee(ctx context.Context, req wailsUpdater.CheckRequest) (*wailsUpdater.Release, error) {
+	rels, err := m.fetchGiteeReleases(ctx)
+	if err != nil {
+		status := giteeAPIStatus(err)
+		if status == http.StatusNotFound {
+			return nil, nil
+		}
+		if status == 0 {
+			return nil, fmt.Errorf("%s", i18n.T("log.updater_gitee_api_unreachable", "Error", err))
+		}
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_gitee_api_error", "Status", status, "Body", err.Error()))
+	}
+	rawTags := make([]string, 0, len(rels))
+	for i := range rels {
+		rawTags = append(rawTags, rels[i].TagName)
+	}
+	logging.Debug("%s", i18n.T("log.updater_release_list", "Count", len(rawTags), "Tags", joinTagsForLog(rawTags)))
+
+	// 候选取 semver 最高且大于当前版本、非预发布的项，且提交必须属于 main 分支。
+	var rel *giteeRelease
+	filteredTags := make([]string, 0, len(rels))
+	for i := range rels {
+		r := &rels[i]
+		tag := canonicalSemver(r.TagName)
+		if !semver.IsValid(tag) {
+			continue
+		}
+		isPre := r.Prerelease || semver.Prerelease(tag) != ""
+		if !m.prerelease && isPre {
+			continue
+		}
+		if semver.Compare(tag, canonicalSemver(req.CurrentVersion)) <= 0 {
+			continue
+		}
+		filteredTags = append(filteredTags, r.TagName)
+		// 仅当候选版本更高时才请求 compare，避免为列表里每个 Release 都发一次校验请求。
+		if rel != nil && semver.Compare(tag, canonicalSemver(rel.TagName)) <= 0 {
+			continue
+		}
+		if !m.isReleaseOnUpdaterBranchGitee(ctx, r.TargetCommitish) {
+			continue
+		}
+		rel = r
+	}
+	logging.Debug("%s", i18n.T("log.updater_release_filtered", "Count", len(filteredTags), "Tags", joinTagsForLog(filteredTags)))
+	if rel == nil {
+		return nil, nil
+	}
+
+	tag := rel.TagName
+	assets, checksumURL := asReleaseAssetsGitee(rel)
+	idx := m.assetMatcher(req, assets)
+	if idx < 0 || idx >= len(assets) {
+		return nil, fmt.Errorf("%s", i18n.T("log.updater_release_no_asset", "Tag", tag, "Platform", req.Platform, "Arch", req.Arch, "Assets", assetNamesForError(assets)))
+	}
+	picked := assets[idx]
+	isPre := rel.Prerelease || semver.Prerelease(canonicalSemver(tag)) != ""
+	htmlURL := "https://gitee.com/" + giteeOwner + "/" + giteeRepo + "/releases/tag/" + tag
+	metadata := map[string]any{
+		updateSourceMetadataKey:    sourceGitee,
+		"github.asset.contentType": "",
+		"github.release.tag":       tag,
+		"github.release.htmlURL":   htmlURL,
+		"github.asset.url":         picked.URL,
+	}
+	if checksumURL != "" {
+		metadata[checksumURLMetadataKey] = checksumURL
+	}
+	out := &wailsUpdater.Release{
+		Version:     strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V"),
+		Channel:     releaseChannel(isPre),
+		Name:        rel.Name,
+		Notes:       rel.Body,
+		PublishedAt: rel.CreatedAt,
+		Artifact: wailsUpdater.Artifact{
+			Filename: picked.Name,
+			Filetype: ftypeOfLocal(picked.Name),
+			Size:     picked.Size,
+			Platform: req.Platform,
+			Arch:     req.Arch,
+		},
+		Metadata: metadata,
+	}
+	if digest, ok := m.fetchChecksum(ctx, out, "SHA256SUMS", sourceGitee); ok {
+		out.Verification = &wailsUpdater.Verification{DigestAlgo: "sha256", Digest: digest}
+	}
+	return out, nil
+}
+
+// asReleaseAssetsGitee 将 Gitee Release 附件转为 wailsGithub.ReleaseAsset，
+// 同时返回 SHA256SUMS 附件的下载地址（如有）。
+func asReleaseAssetsGitee(rel *giteeRelease) ([]wailsGithub.ReleaseAsset, string) {
+	if rel == nil {
+		return nil, ""
+	}
+	assets := make([]wailsGithub.ReleaseAsset, 0, len(rel.Assets))
+	checksumURL := ""
+	for _, a := range rel.Assets {
+		if strings.EqualFold(strings.TrimSpace(a.Name), "SHA256SUMS") && checksumURL == "" {
+			checksumURL = a.BrowserDownloadURL
+		}
+		assets = append(assets, wailsGithub.ReleaseAsset{
+			Name: a.Name,
+			Size: a.Size,
+			URL:  a.BrowserDownloadURL,
+		})
+	}
+	return assets, checksumURL
+}
+
+// isReleaseOnUpdaterBranchGitee 校验 Release 的提交是否属于 main 分支。
+// 使用 compare(main...<sha>)：merge_base_commit 等于该提交说明它已被 main 包含。
+func (m *mirrorProvider) isReleaseOnUpdaterBranchGitee(ctx context.Context, commitish string) bool {
+	commitish = strings.TrimSpace(commitish)
+	if commitish == "" {
+		return false
+	}
+	if commitish == updaterBranch {
+		return true
+	}
+	params := giteeRepositories.NewGetCompareBaseHeadParamsWithContext(ctx)
+	params.Owner = giteeOwner
+	params.Repo = giteeRepo
+	params.Base = updaterBranch
+	params.Head = commitish
+	params.HTTPClient = m.checkClient
+	if m.giteeToken != "" {
+		params.AccessToken = &m.giteeToken
+	}
+	res, err := m.giteeClient.Transport.Submit(&runtime.ClientOperation{
+		ID:                 "getCompareBaseHead",
+		Method:             http.MethodGet,
+		PathPattern:        "/v5/repos/{owner}/{repo}/compare/{base}...{head}",
+		ProducesMediaTypes: []string{"application/json"},
+		ConsumesMediaTypes: []string{"application/json"},
+		Schemes:            []string{"https"},
+		Params:             params,
+		Reader:             giteeCompareReader{},
+		Client:             m.checkClient,
+		Context:            ctx,
+	})
+	if err != nil {
+		logging.Warn("%s", i18n.T("log.updater_branch_check_failed", "Branch", updaterBranch, "Commitish", commitish, "Error", err))
+		return false
+	}
+	cmp, _ := res.(*giteeCompare)
+	if cmp == nil || cmp.MergeBaseCommit == nil {
+		return false
+	}
+	return strings.EqualFold(cmp.MergeBaseCommit.SHA, commitish)
 }
 
 func canonicalSemver(version string) string {
@@ -903,7 +1173,7 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release
 	tag, _ := rel.Metadata["github.release.tag"].(string)
 	file := rel.Artifact.Filename
 	source, _ := rel.Metadata[updateSourceMetadataKey].(string)
-	if source != sourceCNB && source != sourceGitLab {
+	if source != sourceCNB && source != sourceGitLab && source != sourceGitee {
 		source = sourceGitHub
 	}
 
@@ -933,6 +1203,14 @@ func (m *mirrorProvider) Download(ctx context.Context, rel *wailsUpdater.Release
 			candidates = append(candidates,
 				candidate{"dl-stats(gitlab)", dlStatsProxy + glURL},
 				candidate{sourceGitLab, glURL},
+			)
+		}
+	case sourceGitee:
+		// Gitee Release 资产链接地址。
+		if giteeURL, _ := rel.Metadata["github.asset.url"].(string); giteeURL != "" {
+			candidates = append(candidates,
+				candidate{"dl-stats(gitee)", dlStatsProxy + giteeURL},
+				candidate{sourceGitee, giteeURL},
 			)
 		}
 	default:
@@ -1120,14 +1398,14 @@ func (m *mirrorProvider) fetchChecksum(ctx context.Context, rel *wailsUpdater.Re
 		if tag != "" && m.repo != "" {
 			urls = append(urls, fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", m.repo, tag, sidecar))
 		}
-	case sourceGitLab:
-		// GitLab：优先使用 Release 中同名校验链接，否则按资产 URL 同目录拼接。
-		if u, _ := rel.Metadata[gitlabChecksumURLMetadataKey].(string); u != "" {
+	case sourceGitLab, sourceGitee:
+		// GitLab / Gitee：优先使用 Release 中同名校验链接，否则按资产 URL 同目录拼接。
+		if u, _ := rel.Metadata[checksumURLMetadataKey].(string); u != "" {
 			urls = append(urls, u)
 		}
-		if glURL, _ := rel.Metadata["github.asset.url"].(string); glURL != "" {
-			if idx := strings.LastIndex(glURL, "/"); idx >= 0 {
-				derived := glURL[:idx+1] + sidecar
+		if assetURL, _ := rel.Metadata["github.asset.url"].(string); assetURL != "" {
+			if idx := strings.LastIndex(assetURL, "/"); idx >= 0 {
+				derived := assetURL[:idx+1] + sidecar
 				if len(urls) == 0 || urls[0] != derived {
 					urls = append(urls, derived)
 				}

@@ -663,6 +663,8 @@
   "log.updater_dev_skipped": "Dev build ({{.Version}}) only checks for updates: download complete, SHA256 checksum passed, install skipped",
   "log.updater_download_all_failed": "all download sources failed (tried: {{.Sources}}); last error: {{.LastError}}",
   "log.updater_download_size_mismatch": "download size mismatch: expected {{.Expected}}, actual {{.Actual}}",
+  "log.updater_gitee_api_error": "Gitee API returned {{.Status}}: {{.Body}}",
+  "log.updater_gitee_api_unreachable": "Gitee API request failed (network error): {{.Error}}",
   "log.updater_github_api_error": "GitHub API returned {{.Status}}: {{.Body}}",
   "log.updater_github_api_unreachable": "GitHub API request failed (network error): {{.Error}}",
   "log.updater_gitlab_api_error": "GitLab API returned {{.Status}}: {{.Body}}",

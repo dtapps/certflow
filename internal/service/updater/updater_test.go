@@ -43,7 +43,7 @@ func newTestMirrorProvider(t *testing.T, cnbToken string, prerelease bool, trans
 		Repository: "dtapps/certflow",
 		BaseURL:    "https://api.github.test",
 		Prerelease: prerelease,
-	}, client, client, cnbToken, "")
+	}, client, client, cnbToken, "", "")
 	if err != nil {
 		t.Fatalf("newMirrorProvider: %v", err)
 	}
@@ -379,6 +379,113 @@ func TestCheckCNBStableIgnoresOtherBranches(t *testing.T) {
 	}
 	if rel != nil {
 		t.Fatalf("只有非 main 分支的 Release 不应提示更新: %#v", rel)
+	}
+}
+
+func TestCheckGitee(t *testing.T) {
+	withRepoSource(t, "gitee")
+	provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "gitee.com" {
+			t.Fatalf("Gitee check requested unexpected host: %s", req.URL)
+		}
+		switch {
+		case strings.Contains(req.URL.Path, "/compare/"):
+			if !strings.Contains(req.URL.Path, "/compare/main...") {
+				t.Fatalf("compare path = %q", req.URL.Path)
+			}
+			if strings.HasSuffix(req.URL.Path, "sha200") {
+				return testHTTPResponse(http.StatusOK, `{"merge_base_commit":{"sha":"sha200"},"commits":[]}`), nil
+			}
+			return testHTTPResponse(http.StatusOK, `{"merge_base_commit":{"sha":"other"},"commits":[{"sha":"x"}]}`), nil
+		case strings.HasSuffix(req.URL.Path, "/releases"):
+			if req.URL.Query().Get("per_page") != "30" {
+				t.Fatalf("per_page = %q", req.URL.Query().Get("per_page"))
+			}
+			return testHTTPResponse(http.StatusOK, `[
+				{"id":1,"tag_name":"v1.5.0","target_commitish":"sha150","assets":[]},
+				{"id":2,"tag_name":"v2.0.0","target_commitish":"sha200","assets":[
+					{"name":"updater-darwin-arm64.zip","browser_download_url":"https://gitee.com/dtapps/certflow/releases/download/v2.0.0/updater-darwin-arm64.zip"}
+				]},
+				{"id":3,"tag_name":"v3.0.0","target_commitish":"sha300","prerelease":true,"assets":[]},
+				{"id":4,"tag_name":"v4.0.0-rc.1","target_commitish":"sha400","prerelease":true,"assets":[]}
+			]`), nil
+		case strings.HasSuffix(req.URL.Path, "/SHA256SUMS"):
+			return testHTTPResponse(http.StatusOK, "61626364  updater-darwin-arm64.zip\n"), nil
+		}
+		t.Fatalf("unexpected Gitee request: %s", req.URL)
+		return nil, nil
+	}))
+
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if rel == nil || rel.Version != "2.0.0" || rel.Metadata[updateSourceMetadataKey] != sourceGitee {
+		t.Fatalf("unexpected release: %#v", rel)
+	}
+	if rel.Verification == nil || string(rel.Verification.Digest) != "abcd" {
+		t.Fatalf("unexpected verification: %#v", rel.Verification)
+	}
+}
+
+func TestCheckGiteeIgnoresOtherBranchesAndPrerelease(t *testing.T) {
+	withRepoSource(t, "gitee")
+	provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "gitee.com" {
+			t.Fatalf("unexpected host: %s", req.URL)
+		}
+		if strings.Contains(req.URL.Path, "/compare/") {
+			return testHTTPResponse(http.StatusOK, `{"merge_base_commit":{"sha":"other"},"commits":[{"sha":"x"}]}`), nil
+		}
+		return testHTTPResponse(http.StatusOK, `[
+			{"tag_name":"v9.0.0","target_commitish":"sha-dev","assets":[{"name":"updater-darwin-arm64.zip","browser_download_url":"https://gitee.com/x.zip"}]},
+			{"tag_name":"v9.1.0-rc.1","target_commitish":"sha-rc","prerelease":true,"assets":[{"name":"updater-darwin-arm64.zip","browser_download_url":"https://gitee.com/x.zip"}]}
+		]`), nil
+	}))
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if rel != nil {
+		t.Fatalf("非 main 分支与预发布版本不应提示更新: %#v", rel)
+	}
+}
+
+func TestDownloadGiteeUsesReleaseAsset(t *testing.T) {
+	withRepoSource(t, "gitee")
+	provider := newTestMirrorProvider(t, "", false, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "dl-stats.dtapp.net" {
+			return testHTTPResponse(http.StatusBadGateway, "proxy unavailable"), nil
+		}
+		if req.URL.Host != "gitee.com" {
+			t.Fatalf("unexpected download host: %s", req.URL)
+		}
+		switch {
+		case strings.Contains(req.URL.Path, "/compare/"):
+			return testHTTPResponse(http.StatusOK, `{"merge_base_commit":{"sha":"sha200"},"commits":[]}`), nil
+		case strings.HasSuffix(req.URL.Path, "/releases"):
+			return testHTTPResponse(http.StatusOK, `[{"tag_name":"v2.0.0","target_commitish":"sha200","assets":[
+				{"name":"updater-darwin-arm64.zip","browser_download_url":"https://gitee.com/dl/updater-darwin-arm64.zip"}
+			]}]`), nil
+		case strings.HasSuffix(req.URL.Path, "/SHA256SUMS"):
+			return testHTTPResponse(http.StatusOK, "61626364  updater-darwin-arm64.zip\n"), nil
+		case req.URL.String() == "https://gitee.com/dl/updater-darwin-arm64.zip":
+			return testHTTPResponse(http.StatusOK, "test"), nil
+		}
+		t.Fatalf("unexpected Gitee request: %s", req.URL)
+		return nil, nil
+	}))
+
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	var dst strings.Builder
+	if err := provider.Download(context.Background(), rel, &dst, nil); err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if dst.String() != "test" {
+		t.Fatalf("downloaded %q", dst.String())
 	}
 }
 
