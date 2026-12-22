@@ -98,6 +98,7 @@
     - https://cnb.cool/dtapp/envs/-/blob/main/wails3-wake-signing.yml
   env:
     GIT_SHIM_SAFE_DIRECTORY: 'true'
+    GOTOOLCHAIN: auto
   stages:
     # 等版本门禁通过，并接收解析后的版本号与预发布标记。
     - name: 等待版本门禁

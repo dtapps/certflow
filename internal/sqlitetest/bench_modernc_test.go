@@ -109,6 +109,9 @@ func BenchmarkModerncSelectRows(b *testing.B) {
 			var value float64
 			rows.Scan(&id, &name, &value)
 		}
+		if err := rows.Err(); err != nil {
+			b.Fatalf("select rows: %v", err)
+		}
 		rows.Close()
 	}
 }
@@ -164,6 +167,9 @@ func BenchmarkModerncQueryLike(b *testing.B) {
 			var id int
 			var name string
 			rows.Scan(&id, &name)
+		}
+		if err := rows.Err(); err != nil {
+			b.Fatalf("like query: %v", err)
 		}
 		rows.Close()
 	}

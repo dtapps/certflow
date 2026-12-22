@@ -97,6 +97,9 @@ func getSystemDNSUnix() []string {
 			}
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return nil
+	}
 	return servers
 }
 
