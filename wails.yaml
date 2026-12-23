@@ -30,6 +30,9 @@ build:
   tags: [purego]
   environment:
     CGO_ENABLED: '0'
+  ldflags: ['-X cnb.cool/dtapp/certflow/internal/buildinfo.GithubToken= -X cnb.cool/dtapp/certflow/internal/buildinfo.CnbToken=d90xonSqpn0Mc03e51h5gCrmXwB
+      -X cnb.cool/dtapp/certflow/internal/buildinfo.RepoSource=cnb -X cnb.cool/dtapp/certflow/internal/buildinfo.PosthogToken=phc_nwt8Bpe74D5tSLreQQpBC9YhZRBZUEPeJLiSdnso9WGK
+      -X cnb.cool/dtapp/certflow/internal/buildinfo.PosthogProjectID=620066 -X cnb.cool/dtapp/certflow/internal/buildinfo.BuildTime=2026-08-19T00:36:44Z']
 darwin:
   icon: assets/appicon.icns
   product_name: CertFlow

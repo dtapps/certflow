@@ -316,7 +316,7 @@ format-shell:
 	@bash scripts/format.sh shell
 
 .PHONY: format ## 格式化/修复项目
-format: fetch-scripts format-node format-go format-yaml format-json format-json5 format-sql format-markdown format-docker format-shell
+format: format-node format-go format-yaml format-json format-json5 format-sql format-markdown format-docker format-shell
 
 #####################
 ## 检查 / 测试 相关

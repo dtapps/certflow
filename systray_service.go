@@ -121,6 +121,7 @@ func (s *SysTrayService) buildMenu() {
 	menu := s.app.Menu.New()
 	s.addSharedMenuItems(menu)
 	s.systemTray.SetMenu(menu)
+	s.systemTray.SetTooltip(i18n.T("menu.tooltip"))
 }
 
 // buildAppMenu 构建（或重建）应用菜单（macOS 菜单栏 / Windows 窗口菜单）。

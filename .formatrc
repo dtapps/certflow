@@ -34,6 +34,7 @@ JSONFMT_ARGS=(.)
 JSON_GLOB="*.json"
 JSON_TARGETS=(
   "frontend/"
+  "frontend/package.json"
   "frontend/src/locales/"
   "internal/i18n/locales/"
 )
