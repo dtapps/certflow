@@ -1,0 +1,9 @@
+# 供应链安全：只允许安装发布满 N 分钟的版本，挡住刚发布即被投毒的包。
+# 单位分钟，0 表示不设门槛。
+minimumReleaseAge: 1440
+
+# 上面那条的豁免名单，glob 匹配包名。
+# 名单内的包完全跳过年龄校验（不查 registry 发布时间），
+# 适用于 registry 里查不到发布时间的版本，如 bridge 预发布包。
+minimumReleaseAgeExclude:
+  - '@typescript-native-bridge/*'
