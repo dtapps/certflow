@@ -87,7 +87,7 @@ func (s *SysTrayService) ServiceStartup(ctx context.Context, options application
 	s.systemTray.SetIcon(systrayIcon)
 
 	// 设置标签（macOS 显示在菜单栏，Windows 作为 tooltip）
-	// s.systemTray.SetLabel("CertFlow")
+	s.systemTray.SetLabel(buildinfo.AppName)
 
 	// 创建右键菜单（更新就绪后由 RefreshMenu 重建，插入手动重启入口）
 	s.buildMenu()
@@ -95,10 +95,8 @@ func (s *SysTrayService) ServiceStartup(ctx context.Context, options application
 	// 关联窗口 - 用于定位
 	s.systemTray.AttachWindow(s.mainWindow).WindowOffset(5)
 
-	// 左键点击托盘图标 - 总是显示窗口
-	s.systemTray.OnClick(func() {
-		s.ShowWindow()
-	})
+	// 左键点击托盘图标 - 使用 Wails 默认切换行为（显示/隐藏并按 WindowOffset 定位）
+	s.systemTray.OnClick(s.systemTray.ToggleWindow)
 
 	// 窗口关闭时隐藏到托盘而不是退出；但应用正在退出（含自更新重启）时必须放行，
 	// 否则 Cancel 会拦住窗口关闭，拖慢甚至卡死退出流程。
