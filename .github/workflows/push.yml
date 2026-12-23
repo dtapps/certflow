@@ -268,8 +268,6 @@ jobs:
   #       shell: bash
   #       run: make check-node-vitest
 
-  # Linux：与 release.yml 的 build-linux 一致，使用统一 CI 镜像（含 Go/Node/pnpm +
-  # GTK/WebKit + 全部 Go 工具链），按 amd64 / arm64 两个目标并行检查。
   check-linux:
     name: check-linux (${{ matrix.os }}, ${{ matrix.goarch }}, ${{ github.event_name }})
     strategy:
@@ -312,16 +310,6 @@ jobs:
         with:
           with: wails3
 
-      - name: 安装 golangci-lint
-        if: steps.dedup.outputs.skip != 'true' && steps.go.outputs.need == '1'
-        uses: golangci/golangci-lint-action@v10.0.0
-        with:
-          version: latest
-          install-mode: goinstall
-          install-only: true
-          skip-cache: false
-          skip-save-cache: false
-
       # 镜像内 GOPATH=/go、工具在 /go/bin 且已在 PATH，缓存路径按容器内实际目录写。
       # key 带上架构：amd64 与 arm64 的编译缓存不能混用。
       - name: 缓存 Go module
@@ -341,6 +329,16 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.goarch }}-go-build-${{ hashFiles('go.sum') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.goarch }}-go-build-
+
+      # 缓存 golangci-lint 分析缓存（~/.cache/golangci-lint），避免每次全量重新分析。
+      - name: 缓存 golangci-lint 缓存
+        if: steps.dedup.outputs.skip != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ${{ format('{0}/.cache/golangci-lint', env.HOME) }}
+          key: ${{ runner.os }}-${{ matrix.goarch }}-golangci-lint-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.goarch }}-golangci-lint-
 
       # 动态取 pnpm 实际 store 目录（容器内 HOME 为 /github/home，写死 /root 会 Miss），
       # 写入 $GITHUB_ENV 供下方缓存步骤引用。
