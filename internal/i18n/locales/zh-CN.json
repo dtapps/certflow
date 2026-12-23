@@ -701,6 +701,7 @@
   "menu.checkUpdate": "检查更新…",
   "menu.help": "帮助",
   "menu.settings": "设置",
+  "menu.tooltip": "CertFlow - SSL 证书管理工具",
   "notification.cert_applied.body": "域名 {{.Domain}} 的证书已成功申请，颁发者: {{.Issuer}}",
   "notification.cert_applied.title": "证书申请成功",
   "notification.cert_apply_failed.body": "域名 {{.Domain}} 的证书申请失败: {{.Error}}",

@@ -8,6 +8,7 @@
   "menu.checkUpdate": "Check for Updates…",
   "menu.help": "Help",
   "menu.settings": "Settings",
+  "menu.tooltip": "CertFlow - SSL Certificate Manager",
   "settings.about.gitCommit": "Git Commit",
   "settings.about.version": "Version",
   "settings.autostart.enabled": "Launch at Login",
