@@ -35,7 +35,7 @@ require (
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.234
-	github.com/volcengine/volc-sdk-golang v1.0.262
+	github.com/volcengine/volc-sdk-golang v1.0.263
 	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261216
 	gitlab.com/gitlab-org/api/client-go/v3 v3.71.0
 	go.dtapp.net/library/contrib/http_log v1.0.13
