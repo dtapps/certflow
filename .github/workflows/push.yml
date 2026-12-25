@@ -56,7 +56,7 @@ jobs:
       # 矩阵 Job 不能用 needs/matrix 做 Job 级 if，故用步骤级 if。
       - name: 检查 CI 去重
         id: dedup
-        uses: dtapps/ci-dedup-action@v1.0.2
+        uses: dtapps/ci-dedup-action@v1.0.3
         with:
           workflow_file: push.yml
           job_name: check (${{ matrix.os }}, ${{ matrix.goarch }}, ${{ github.event_name }})
@@ -236,7 +236,7 @@ jobs:
       # 矩阵 Job 不能用 needs/matrix 做 Job 级 if，故用步骤级 if。
       - name: 检查 CI 去重
         id: dedup
-        uses: dtapps/ci-dedup-action@v1.0.2
+        uses: dtapps/ci-dedup-action@v1.0.3
         with:
           workflow_file: push.yml
           job_name: check-linux (${{ matrix.os }}, ${{ matrix.goarch }}, ${{ github.event_name }})
