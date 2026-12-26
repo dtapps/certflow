@@ -23,7 +23,7 @@ export default mergeConfig(
       coverage: {
         provider: 'v8',
         // lcov 供 CI（CNB testing:coverage）解析，text 供本地阅读
-        reporter: ['lcov', 'text'],
+        reporter: ['lcov', 'text', 'json-summary', 'cobertura'],
         reportsDirectory: './coverage',
         include: list(process.env.VITEST_COVER_INCLUDE, ['src/**/*.ts', 'src/**/*.vue']),
         exclude: list(process.env.VITEST_COVER_EXCLUDE, [
