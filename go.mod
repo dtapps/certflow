@@ -9,6 +9,7 @@ require (
 	entgo.io/ent v0.14.6
 	gitee.com/sdk/golang-sdk-v5 v0.0.0-20251207150835-3e2dd24e687e
 	github.com/alibabacloud-go/cas-20200407/v3 v3.0.4
+	github.com/alibabacloud-go/cas-20200407/v4 v4.8.1
 	github.com/alibabacloud-go/cdn-20180510/v10 v10.2.0
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.8
 	github.com/alibabacloud-go/dcdn-20180115/v4 v4.1.0
