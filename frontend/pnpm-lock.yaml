@@ -195,8 +195,8 @@ importers:
         specifier: ^15.1.0
         version: 15.1.0(vue@3.6.0-rc.20(typescript-native-bridge@6.0.3-bridge.23.tsgo.7.0.2))
       '@wailsio/runtime':
-        specifier: 3.2.0-nightly.20261216
-        version: 3.2.0-nightly.20261216
+        specifier: 3.2.0
+        version: 3.2.0
       echarts:
         specifier: ^6.1.0
         version: 6.1.0
@@ -1254,8 +1254,8 @@ packages:
     peerDependencies:
       vue: ^3.5.0
 
-  '@wailsio/runtime@3.2.0-nightly.20261216':
-    resolution: {integrity: sha512-5cnW5HHsM1rVXoCH4fv1ZDBqg8N8dTnqiGuA3iRo/WifCJhnY93HQ3tJaZ22Yt2V3uYh4bWHkqVaNAC2lgqWVQ==}
+  '@wailsio/runtime@3.2.0':
+    resolution: {integrity: sha512-13shM2DTd25Bpdd2eYyipB/LaZirAboOc6fx2fUl0c8F4n0pVHvUplwyH9k7xLjxBsEhlaMh9RHnUKMR0H6IrA==}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -3312,7 +3312,7 @@ snapshots:
     dependencies:
       vue: 3.6.0-rc.20(typescript-native-bridge@6.0.3-bridge.23.tsgo.7.0.2)
 
-  '@wailsio/runtime@3.2.0-nightly.20261216': {}
+  '@wailsio/runtime@3.2.0': {}
 
   acorn-jsx@5.3.2(acorn@8.19.2):
     dependencies:
