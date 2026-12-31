@@ -155,8 +155,7 @@ github.com/alibabacloud-go/alibabacloud-gateway-pop v0.1.8/go.mod h1:toJKJDwnYuQ
 github.com/alibabacloud-go/alibabacloud-gateway-spi v0.0.4/go.mod h1:sCavSAvdzOjul4cEqeVtvlSaSScfNsTQ+46HwlTL1hc=
 github.com/alibabacloud-go/alibabacloud-gateway-spi v0.0.5 h1:zE8vH9C7JiZLNJJQ5OwjU9mSi4T9ef9u3BURT6LCLC8=
 github.com/alibabacloud-go/alibabacloud-gateway-spi v0.0.5/go.mod h1:tWnyE9AjF8J8qqLk645oUmVUnFybApTQWklQmi5tY6g=
-github.com/alibabacloud-go/cas-20200407/v3 v3.0.4 h1:ngRlctbt135zoujwX0lXSv9m4h1/bmg/yalQS0z1EWc=
-github.com/alibabacloud-go/cas-20200407/v3 v3.0.4/go.mod h1:6n9MZ9SH3HlSzfe2oKwjOqhJx3dxvW2gMDO+lq8t9U4=
+github.com/alibabacloud-go/cas-20200407/v4 v4.8.1 h1:LMN2fNwMq0Ba5WC3ocuzLOQBZTYqFW0qMP+f6x8hLB0=
 github.com/alibabacloud-go/cas-20200407/v4 v4.8.1/go.mod h1:+629f2uieN07Jp8x/2tRe7XE3qII/xybIcFFB23MdWw=
 github.com/alibabacloud-go/cdn-20180510/v10 v10.2.0 h1:e7eUHfkysgRq+GtJlQZq+5EVPBnurAPmJRbUlkyv5aw=
 github.com/alibabacloud-go/cdn-20180510/v10 v10.2.0/go.mod h1:7SB+T84HekL8AplRZY12Qu6ZKQl7llb3sSJD2PukeAg=

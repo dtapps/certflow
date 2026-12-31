@@ -14,7 +14,7 @@ import (
 	"cnb.cool/dtapp/certflow/internal/httplog"
 	"cnb.cool/dtapp/certflow/internal/i18n"
 	"cnb.cool/dtapp/certflow/internal/logging"
-	cas "github.com/alibabacloud-go/cas-20200407/v3/client"
+	cas "github.com/alibabacloud-go/cas-20200407/v4/client"
 	cdn "github.com/alibabacloud-go/cdn-20180510/v10/client"
 	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
 	dcdn "github.com/alibabacloud-go/dcdn-20180115/v4/client"
