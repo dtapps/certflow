@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"cnb.cool/dtapp/certflow/internal/i18n"
-	ghSDK "github.com/google/go-github/v93/github"
+	ghSDK "github.com/google/go-github/v94/github"
 	wailsUpdater "github.com/wailsapp/wails/v3/pkg/updater"
 	wailsGithub "github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
@@ -28,10 +28,17 @@ func newGitHubSource(checkClient *http.Client, token string) (*githubSource, err
 		return nil, fmt.Errorf("invalid GitHub repository: %s", githubRepo)
 	}
 
-	// GitHub API 走官方 SDK（go-github）。SDK 会就地改写传入 http.Client 的 Transport
-	// 以注入鉴权头，这里复制一份客户端，避免污染共用的检测客户端。
-	ghHTTP := *checkClient
-	opts := []ghSDK.ClientOptionsFunc{ghSDK.WithHTTPClient(&ghHTTP)}
+	// GitHub API 走官方 SDK（go-github）。SDK 内部自建 http.Client，这里通过
+	// WithTransport / WithTimeout 复用检测客户端的 Transport 与超时；鉴权头由 SDK
+	// 在内部 transport 上注入，不改写原客户端。
+	ghTransport := checkClient.Transport
+	if ghTransport == nil {
+		ghTransport = http.DefaultTransport
+	}
+	opts := []ghSDK.ClientOptionsFunc{
+		ghSDK.WithTransport(ghTransport),
+		ghSDK.WithTimeout(checkClient.Timeout),
+	}
 	if token := strings.TrimSpace(token); token != "" {
 		opts = append(opts, ghSDK.WithAuthToken(token))
 	}
