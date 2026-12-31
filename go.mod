@@ -10,7 +10,7 @@ require (
 	gitee.com/sdk/golang-sdk-v5 v0.0.0-20251207150835-3e2dd24e687e
 	github.com/alibabacloud-go/cas-20200407/v3 v3.0.4
 	github.com/alibabacloud-go/cdn-20180510/v10 v10.2.0
-	github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.7
+	github.com/alibabacloud-go/darabonba-openapi/v2 v2.2.8
 	github.com/alibabacloud-go/dcdn-20180115/v4 v4.1.0
 	github.com/alibabacloud-go/esa-20240910/v3 v3.14.4
 	github.com/alibabacloud-go/ga-20191120/v4 v4.0.2
@@ -25,17 +25,17 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/go-github/v93 v93.0.0
 	github.com/google/uuid v1.6.0
-	github.com/huaweicloud/huaweicloud-sdk-go-v3 v0.1.228
+	github.com/huaweicloud/huaweicloud-sdk-go-v3 v0.1.230
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/nicksnyder/go-i18n/v2 v2.7.0
 	github.com/pquerna/otp v1.5.0
 	github.com/spf13/viper v1.21.0
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/cdn v1.3.173
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.239
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.243
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ecdn v1.1.1
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.206
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.234
-	github.com/volcengine/volc-sdk-golang v1.0.262
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ssl v1.3.242
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.241
+	github.com/volcengine/volc-sdk-golang v1.0.263
 	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261216
 	gitlab.com/gitlab-org/api/client-go/v3 v3.80.0
 	go.dtapp.net/library/contrib/http_log v1.0.13
