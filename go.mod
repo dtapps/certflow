@@ -87,8 +87,6 @@ require (
 	github.com/alibabacloud-go/alibabacloud-gateway-pop v0.1.8 // indirect
 	github.com/alibabacloud-go/alibabacloud-gateway-spi v0.0.5 // indirect
 	github.com/alibabacloud-go/debug v1.0.1 // indirect
-	github.com/alibabacloud-go/endpoint-util v1.1.1 // indirect
-	github.com/alibabacloud-go/openapi-util v0.1.2 // indirect
 	github.com/alibabacloud-go/tea-utils/v2 v2.0.10 // indirect
 	github.com/alingse/asasalint v0.0.11 // indirect
 	github.com/alingse/nilnesserr v0.2.0 // indirect
@@ -246,8 +244,8 @@ require (
 	github.com/hashicorp/hcl/v2 v2.25.0 // indirect
 	github.com/hexops/gotextdiff v1.0.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
-	github.com/itchyny/go-yaml v0.0.0-20261030110000-18a91f8189a6 // indirect
-	github.com/itchyny/gojq v0.12.21 // indirect
+	github.com/itchyny/go-yaml v0.0.0-20261224000000-afe27545c775 // indirect
+	github.com/itchyny/gojq v0.12.22 // indirect
 	github.com/itchyny/timefmt-go v0.1.9 // indirect
 	github.com/jgautheron/goconst v1.11.0 // indirect
 	github.com/jjti/go-spancheck v0.6.5 // indirect
