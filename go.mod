@@ -37,7 +37,7 @@ require (
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/teo v1.3.241
 	github.com/volcengine/volc-sdk-golang v1.0.263
 	github.com/wailsapp/wails/v3 v3.2.0
-	gitlab.com/gitlab-org/api/client-go/v3 v3.80.0
+	gitlab.com/gitlab-org/api/client-go/v3 v3.81.1
 	go.dtapp.net/library/contrib/http_log v1.0.13
 	golang.org/x/crypto v0.62.0
 	golang.org/x/mod v0.44.0
@@ -87,8 +87,6 @@ require (
 	github.com/alibabacloud-go/alibabacloud-gateway-pop v0.1.8 // indirect
 	github.com/alibabacloud-go/alibabacloud-gateway-spi v0.0.5 // indirect
 	github.com/alibabacloud-go/debug v1.0.1 // indirect
-	github.com/alibabacloud-go/endpoint-util v1.1.1 // indirect
-	github.com/alibabacloud-go/openapi-util v0.1.2 // indirect
 	github.com/alibabacloud-go/tea-utils/v2 v2.0.10 // indirect
 	github.com/alingse/asasalint v0.0.11 // indirect
 	github.com/alingse/nilnesserr v0.2.0 // indirect
